@@ -70,9 +70,9 @@ Double-click a slider to reset just that slider.
 
 ## Themes
 
-The theme pick is in the settings panel under **Appearance**. It recolors the whole browser window — toolbar, settings panel, status bar and popovers — and the native menu and dialogs follow light themes too. Included themes:
+The theme pick is in the settings panel under **Appearance**. It recolors the whole browser window — toolbar, settings panel, status bar and popovers. Included themes:
 
-Dark (default), Light, Solarized Dark, Solarized Light, Dracula, Nord, Monokai, Gruvbox Dark, One Dark.
+Default, Solarized Dark, Dracula, Nord, Monokai, Gruvbox Dark, One Dark.
 
 Each theme is an entry in `renderer/themes.js` (a palette of CSS custom properties that `renderer/style.css` draws from). To add your own, copy an entry and change the colors; the CRT screen itself always stays black.
 

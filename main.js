@@ -15,6 +15,7 @@
 
 const { app, BrowserWindow, Menu, ipcMain, session, dialog } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const fs = require('fs');
 
 // ---- Startup diagnostics -----------------------------------------------------
@@ -51,7 +52,8 @@ try {
   reportError('loading ad blocker', err);
 }
 
-const HOME_URL = 'https://example.com';
+// The built-in start page: play a video file or a live camera input.
+const HOME_URL = pathToFileURL(path.join(__dirname, 'home', 'index.html')).href;
 const FRAME_RATE = 60;
 const PARTITION = 'persist:crt-browser';
 const isMac = process.platform === 'darwin';
@@ -61,7 +63,13 @@ const PAGE_PREFS = {
   contextIsolation: true,
   nodeIntegration: false,
   sandbox: true,
+  preload: path.join(__dirname, 'page-preload.js'), // only active on the home page
 };
+
+const isHome = (url) => typeof url === 'string' && url.split(/[?#]/)[0] === HOME_URL;
+
+const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv', 'ogg', 'avi',
+                          'mp3', 'm4a', 'aac', 'wav', 'flac', 'opus'];
 
 const browsers = new Set();
 let blocker = null;
@@ -252,7 +260,31 @@ class Browser {
       canGoBack: wc.navigationHistory.canGoBack(),
       canGoForward: wc.navigationHistory.canGoForward(),
       loading: wc.isLoading(),
+      isHome: isHome(wc.getURL()),
     });
+  }
+
+  // Play a local media file on the home page (switching to it if needed).
+  playFile(filePath) {
+    if (!alive(this.page) || !filePath) return;
+    const url = pathToFileURL(filePath).href;
+    const name = path.basename(filePath);
+    const wc = this.page.webContents;
+    if (isHome(wc.getURL()) && !wc.isLoading()) {
+      wc.send('home:play-file', url, name);
+    } else {
+      const hash = new URLSearchParams({ play: url, name }).toString();
+      wc.loadURL(`${HOME_URL}#${hash}`).catch(() => {});
+    }
+  }
+
+  async chooseFile() {
+    const { canceled, filePaths } = await dialog.showOpenDialog(this.ui, {
+      title: 'Play a video',
+      properties: ['openFile'],
+      filters: [{ name: 'Video and audio', extensions: VIDEO_EXTENSIONS }, { name: 'All files', extensions: ['*'] }],
+    });
+    return canceled || !filePaths[0] ? null : filePaths[0];
   }
 
   sendBlockerState() {
@@ -304,6 +336,8 @@ function buildMenu() {
         { label: 'New Window', accelerator: 'CmdOrCtrl+N',
           click: () => new Browser({ url: HOME_URL, opener: focusedBrowser() }) },
         { label: 'Open Location…', accelerator: 'CmdOrCtrl+L', click: menuAction('focus-url') },
+        { label: 'Open File…', accelerator: 'CmdOrCtrl+O',
+          click: onFocused(async (b) => b.playFile(await b.chooseFile())) },
         { type: 'separator' },
         { label: 'Close Window', accelerator: 'CmdOrCtrl+W',
           click: () => { const w = BrowserWindow.getFocusedWindow(); if (w) w.close(); } },
@@ -325,6 +359,7 @@ function buildMenu() {
     {
       label: 'View',
       submenu: [
+        { label: 'Home', accelerator: 'CmdOrCtrl+Shift+H', click: pageWc((wc) => wc.loadURL(HOME_URL).catch(() => {})) },
         { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: pageWc((wc) => wc.reload()) },
         { label: 'Back', accelerator: isMac ? 'Cmd+[' : 'Alt+Left',
           click: pageWc((wc) => wc.navigationHistory.goBack()) },
@@ -364,6 +399,54 @@ on('navigate', withPage((wc, input) => wc.loadURL(normalizeUrl(input)).catch(() 
 on('back', withPage((wc) => wc.navigationHistory.goBack()));
 on('forward', withPage((wc) => wc.navigationHistory.goForward()));
 on('reload', withPage((wc) => wc.reload()));
+on('home', withPage((wc) => wc.loadURL(HOME_URL).catch(() => {})));
+on('open-media', (b, filePath) => b.playFile(filePath));
+
+// The home page's "Choose file…" button. Only the home page may ask.
+ipcMain.handle('home:open-file', async (e) => {
+  const b = browserForPageId(e.sender.id);
+  if (!b || !isHome(e.sender.getURL())) return null;
+  const filePath = await b.chooseFile();
+  return filePath ? { url: pathToFileURL(filePath).href, name: path.basename(filePath) } : null;
+});
+
+// ---- Permissions -------------------------------------------------------------
+// Camera / microphone: always allowed for the built-in home page; any website
+// has to ask, once per site per run. Everything else keeps Electron's defaults.
+function setupPermissions(ses) {
+  const granted = new Set();
+  const originOf = (url) => { try { return new URL(url).origin; } catch (_) { return url; } };
+
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission !== 'media') return callback(true);
+    const url = details.requestingUrl || wc.getURL();
+    if (isHome(url)) return callback(true);
+    const origin = originOf(url);
+    if (granted.has(origin)) return callback(true);
+
+    const kinds = (details.mediaTypes || []).map((t) => (t === 'video' ? 'camera' : 'microphone'));
+    const what = kinds.length ? kinds.join(' and ') : 'camera and microphone';
+    const b = browserForPageId(wc.id);
+    const opts = {
+      type: 'question',
+      buttons: ['Allow', 'Block'],
+      defaultId: 1,
+      cancelId: 1,
+      message: `Allow ${origin} to use your ${what}?`,
+    };
+    const ask = b && alive(b.ui) ? dialog.showMessageBox(b.ui, opts) : dialog.showMessageBox(opts);
+    ask.then(({ response }) => {
+      if (response === 0) granted.add(origin);
+      callback(response === 0);
+    });
+  });
+
+  ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+    if (permission !== 'media') return true;
+    if ((details && isHome(details.requestingUrl)) || (wc && isHome(wc.getURL()))) return true;
+    return granted.has(originOf(requestingOrigin));
+  });
+}
 on('focus-page', withPage((wc) => wc.focus()));
 on('input', withPage((wc, event) => wc.sendInputEvent(event)));
 
@@ -416,6 +499,7 @@ function startBlocker() {
 
 app.whenReady().then(async () => {
   buildMenu();
+  setupPermissions(session.fromPartition(PARTITION));
 
   // Give the filter lists a moment to load (instant once cached) so the first
   // page is already filtered, but never hold the window up for long — and never

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Home</title>
+  <link rel="stylesheet" href="home.css">
+</head>
+<body>
+  <!-- Start screen -->
+  <main id="menu">
+    <h1>CRT Browser</h1>
+
+    <div class="cards">
+      <section class="card" id="file-card">
+        <h2>Play a video file</h2>
+        <div class="drop">
+          <div class="drop-icon">&#9654;</div>
+          <p>Drop a video anywhere on the screen</p>
+          <button id="choose-file" class="primary">Choose file…</button>
+        </div>
+      </section>
+
+      <section class="card" id="live-card">
+        <h2>Live input</h2>
+        <label>Camera
+          <select id="video-in"></select>
+        </label>
+        <label>Audio input
+          <select id="audio-in"></select>
+        </label>
+        <label>Audio output
+          <select id="audio-out"></select>
+        </label>
+        <p class="hint" id="live-hint">Monitoring a microphone through speakers can cause feedback.</p>
+        <div class="actions">
+          <button id="find-devices" hidden>Allow camera access</button>
+          <button id="start-live" class="primary">Start</button>
+        </div>
+      </section>
+    </div>
+
+    <p class="error" id="error" hidden></p>
+  </main>
+
+  <!-- Player (file or live) -->
+  <div id="player" hidden>
+    <video id="video" playsinline></video>
+    <div id="title"></div>
+    <div id="controls">
+      <button id="play" class="ctl" title="Play / pause (Space)">&#10074;&#10074;</button>
+      <span id="time">0:00</span>
+      <input id="seek" type="range" min="0" max="1000" value="0" title="Seek">
+      <span id="duration">0:00</span>
+      <span id="live-badge" hidden>LIVE</span>
+      <span class="spacer" id="spacer"></span>
+      <button id="mute" class="ctl" title="Mute (M)">&#128266;</button>
+      <input id="volume" type="range" min="0" max="1" step="0.01" value="1" title="Volume">
+      <button id="fullscreen" class="ctl" title="Full screen (F)">&#x26F6;</button>
+      <button id="close" class="ctl" title="Close">&#10005;</button>
+    </div>
+  </div>
+
+  <script src="home.js"></script>
+</body>
+</html>

@@ -171,6 +171,33 @@
   $('back').onclick = () => api.back();
   $('forward').onclick = () => api.forward();
   $('reload').onclick = () => api.reload();
+  $('home').onclick = () => { api.home(); canvas.focus(); };
+
+  // ---- Drag & drop a video file onto the window -------------------------------
+  const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  let dragDepth = 0;
+  document.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth++;
+    document.body.classList.add('dropping');
+  });
+  document.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); // without this the window would navigate to the file
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  document.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dropping'); }
+  });
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    document.body.classList.remove('dropping');
+    const file = e.dataTransfer && e.dataTransfer.files[0];
+    if (file) { api.openMedia(file); canvas.focus(); }
+  });
   $('urlform').onsubmit = (e) => {
     e.preventDefault();
     api.navigate(urlInput.value);
@@ -182,10 +209,10 @@
   });
 
   api.onNavState((s) => {
-    if (document.activeElement !== urlInput) urlInput.value = s.url.startsWith('data:') ? '' : s.url;
+    if (document.activeElement !== urlInput) urlInput.value = s.isHome || s.url.startsWith('data:') ? '' : s.url;
     $('back').disabled = !s.canGoBack;
     $('forward').disabled = !s.canGoForward;
-    $('title').textContent = s.title || s.url || '';
+    $('title').textContent = s.isHome ? (s.title === 'Home' ? 'Home' : `Home · ${s.title}`) : (s.title || s.url || '');
     $('spinner').classList.toggle('loading', s.loading);
     document.title = s.title ? `${s.title} — CRT Browser` : 'CRT Browser';
   });

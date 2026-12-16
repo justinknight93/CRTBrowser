@@ -11,6 +11,9 @@
     <button id="back" class="icon" title="Back">&#8592;</button>
     <button id="forward" class="icon" title="Forward">&#8594;</button>
     <button id="reload" class="icon" title="Reload">&#8635;</button>
+    <button id="home" class="icon" title="Home">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+    </button>
     <form id="urlform">
       <input id="url" type="text" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
     </form>
@@ -29,6 +32,7 @@
   <main id="stage">
     <div id="screen">
       <canvas id="view" tabindex="0"></canvas>
+      <div id="drop-hint">Drop to play</div>
     </div>
   </main>
 

@@ -1,10 +1,16 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('browser', {
   navigate: (url) => ipcRenderer.send('navigate', url),
   back: () => ipcRenderer.send('back'),
   forward: () => ipcRenderer.send('forward'),
   reload: () => ipcRenderer.send('reload'),
+  home: () => ipcRenderer.send('home'),
+  // A file dropped on the window: resolve its path here (renderers can't) and play it.
+  openMedia: (file) => {
+    const filePath = webUtils.getPathForFile(file);
+    if (filePath) ipcRenderer.send('open-media', filePath);
+  },
   setPageSize: (width, height) => ipcRenderer.send('set-page-size', { width, height }),
   setZoom: (zoom) => ipcRenderer.send('set-zoom', zoom),
   setFullscreen: (on) => ipcRenderer.send('set-fullscreen', on),

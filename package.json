@@ -1,17 +1,68 @@
 {
   "name": "crt-browser",
+  "productName": "CRT Browser",
   "version": "1.0.0",
   "description": "A tiny Electron web browser that renders every page through a CRT shader",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "debug": "electron --enable-logging ."
+    "debug": "electron --enable-logging .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
   },
   "license": "MIT",
   "devDependencies": {
-    "electron": "^45.7.0"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3"
+  },
+  "build": {
+    "appId": "com.crtbrowser.app",
+    "productName": "CRT Browser",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "blocker.js",
+      "preload.js",
+      "page-preload.js",
+      "renderer/**/*",
+      "home/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.entertainment",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSCameraUsageDescription": "CRT Browser uses the camera to show live video input.",
+        "NSMicrophoneUsageDescription": "CRT Browser uses audio inputs to play live audio alongside video input."
+      }
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Video"
+    }
   }
 }

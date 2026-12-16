@@ -9,6 +9,30 @@ npm install
 npm start
 ```
 
+## Build an app
+
+[electron-builder](https://www.electron.build) is set up in `package.json`:
+
+```bash
+npm run dist:mac    # dist/CRT Browser-1.0.0-arm64.dmg (+ .zip)
+npm run pack        # unpacked app in dist/, quicker for testing
+npm run dist:win    # Windows installer
+npm run dist:linux  # AppImage
+```
+
+The Mac build is unsigned, so the first time you open it, right-click the app and choose Open. To distribute it, add a Developer ID certificate and notarization (see electron-builder's code signing docs). The build already includes the camera and microphone permission text that macOS needs.
+
+## Home page
+
+New windows open on a built-in home page (the ⌂ button, or Cmd/Ctrl+Shift+H):
+
+- **Play a video file**: drop a video anywhere on the window (from any page), click **Choose file…**, or press Cmd/Ctrl+O. Anything Chromium can decode will play: MP4/H.264, HEVC, WebM, MOV, and audio files.
+- **Live input**: pick a camera, an optional audio input (for example a capture card's audio) and an audio output, then press **Start**. Your device choices are remembered.
+
+Both play in a player with play/pause, seeking, volume and a **full screen** button that takes the CRT full screen. Shortcuts: Space (play/pause), F (full screen), M (mute), ← → (seek), ↑ ↓ (volume), double-click (full screen).
+
+The home page can use the camera and microphone without asking. Other websites get an Allow/Block prompt, remembered per site until you quit.
+
 ## How it works
 
 ```
@@ -22,6 +46,7 @@ UI window → WebGL texture → CRT fragment shader → 4:3 canvas
 
 - `main.js`: browser windows (each one a UI window plus a hidden offscreen page), new-window handling, the app menu, and fullscreen.
 - `blocker.js`: the ad blocker.
+- `home/`: the built-in home page and media player. `page-preload.js` gives it a file picker and receives dropped files.
 - `renderer/settings.js`: the settings schema, the settings panel, and saving to localStorage.
 - `renderer/shader.js`: the WebGL program and CRT shader, plus a plain 2D fallback if WebGL isn't available.
 - `renderer/renderer.js`: draws frames, keeps the screen 4:3, and forwards input.
@@ -66,6 +91,8 @@ Why not the uBlock Origin extension itself? Electron only implements part of Chr
 | Key | Action |
 | --- | --- |
 | Cmd/Ctrl + L | Address bar |
+| Cmd/Ctrl + O | Play a video file |
+| Cmd/Ctrl + Shift + H | Home |
 | Cmd/Ctrl + R | Reload |
 | Cmd + [ / ] (Mac), Alt + ← / → | Back / forward |
 | F2 | Toggle CRT effect |

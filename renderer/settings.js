@@ -47,6 +47,7 @@
     },
     { key: "sharp", label: "Sharp pixels", type: "check", def: false },
     { key: "integerScale", label: "Integer scale", type: "check", def: false },
+    { key: "fullscreenBlack", label: "Black fullscreen background", type: "check", def: false },
 
     { section: "Geometry" },
     {

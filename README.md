@@ -62,6 +62,7 @@ Open them with the ⚙ button or **Cmd/Ctrl + ,**. They're saved between launche
 - **Page zoom**: useful at low resolutions, so modern sites fit.
 - **Sharp pixels**: nearest-neighbour scaling instead of smooth.
 - **Integer scale**: makes the screen the largest whole multiple of the resolution that fits the window, in real display pixels, so every source pixel and scanline is the same height. The status bar shows the current multiple, e.g. `640 × 480 · 2×`.
+- **Black fullscreen background**: when the CRT is full screen, the area around the tube uses pure black instead of the theme's background color.
 - **Overscan**: renders the page with a hidden border around the visible area, so its edges fall off the glass like a real CRT. The visible resolution and scanline positions don't change; the page just gets a little larger behind the bezel. 0% shows the whole page.
 - **Shadow mask**: see below.
 - Curvature, corner rounding, brightness, scanlines, phosphor mask, glow, color fringing, vignette, noise, flicker, sync jitter, and rolling bar.

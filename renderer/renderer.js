@@ -50,6 +50,17 @@
     if (key === null || key === 'theme') applyTheme();
   });
 
+  // Fullscreen surround: the theme background by default, pure black when set.
+  // The CSS only applies while body also has .fullscreen, so this can be synced
+  // from the setting alone.
+  function syncFullscreenBg() {
+    document.body.classList.toggle('black-surround', !!S.values.fullscreenBlack);
+  }
+  syncFullscreenBg();
+  S.onChange((key) => {
+    if (key === null || key === 'fullscreenBlack') syncFullscreenBg();
+  });
+
   function toggleSettings(force) {
     panel.hidden = force === undefined ? !panel.hidden : !force;
     if (panel.hidden) canvas.focus(); else closePopovers(panel);

@@ -120,12 +120,15 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 #spinner.loading { visibility: visible; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* ---- CRT fullscreen: nothing but the tube ---- */
-body.fullscreen { background: #000; }
+/* ---- CRT fullscreen: the tube on the theme background ---- */
+body.fullscreen { background: var(--bg); }
 body.fullscreen #toolbar,
 body.fullscreen #status { display: none; }
-body.fullscreen #stage { padding: 0; background: #000; }
+body.fullscreen #stage { padding: 0; background: var(--bg); }
 body.fullscreen #screen { border-radius: 0; box-shadow: none; }
+/* Setting: pure black around the tube instead of the theme background */
+body.fullscreen.black-surround,
+body.fullscreen.black-surround #stage { background: #000; }
 
 /* ---- Settings panel ---- */
 #settings {

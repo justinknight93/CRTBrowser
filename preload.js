@@ -1,0 +1,24 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('browser', {
+  navigate: (url) => ipcRenderer.send('navigate', url),
+  back: () => ipcRenderer.send('back'),
+  forward: () => ipcRenderer.send('forward'),
+  reload: () => ipcRenderer.send('reload'),
+  setPageSize: (width, height) => ipcRenderer.send('set-page-size', { width, height }),
+  setZoom: (zoom) => ipcRenderer.send('set-zoom', zoom),
+  setFullscreen: (on) => ipcRenderer.send('set-fullscreen', on),
+  input: (event) => ipcRenderer.send('input', event),
+  edit: (target, cmd) => ipcRenderer.send('edit', { target, cmd }),
+  focusPage: () => ipcRenderer.send('focus-page'),
+  blockerSetEnabled: (on) => ipcRenderer.send('blocker-set-enabled', on),
+  blockerSetSite: (on) => ipcRenderer.send('blocker-set-site', on),
+  blockerUpdate: () => ipcRenderer.send('blocker-update'),
+
+  onFrame: (cb) => ipcRenderer.on('frame', (_e, frame) => cb(frame)),
+  onNavState: (cb) => ipcRenderer.on('nav-state', (_e, state) => cb(state)),
+  onCursor: (cb) => ipcRenderer.on('cursor', (_e, type) => cb(type)),
+  onMenu: (cb) => ipcRenderer.on('menu', (_e, msg) => cb(msg)),
+  onBlockerState: (cb) => ipcRenderer.on('blocker-state', (_e, state) => cb(state)),
+  onFullscreen: (cb) => ipcRenderer.on('fullscreen', (_e, state) => cb(state)),
+});

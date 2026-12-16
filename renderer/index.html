@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>CRT Browser</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header id="toolbar">
+    <button id="back" class="icon" title="Back">&#8592;</button>
+    <button id="forward" class="icon" title="Forward">&#8594;</button>
+    <button id="reload" class="icon" title="Reload">&#8635;</button>
+    <form id="urlform">
+      <input id="url" type="text" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+    </form>
+    <button id="crt-btn" class="pill on" title="Toggle CRT effect (F2)">CRT</button>
+    <button id="settings-btn" class="icon" title="Shader settings">&#9881;</button>
+    <span class="divider"></span>
+    <button id="blocker-btn" class="icon ext" title="Ad blocker">
+      <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+        <path d="M12 2.5 4 5.5v6c0 4.9 3.4 8.9 8 10 4.6-1.1 8-5.1 8-10v-6l-8-3Z"
+              fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      </svg>
+      <span id="blocker-badge" class="badge" hidden></span>
+    </button>
+  </header>
+
+  <main id="stage">
+    <div id="screen">
+      <canvas id="view" tabindex="0"></canvas>
+    </div>
+  </main>
+
+  <footer id="status"><span id="spinner"></span><span id="title">Loading…</span><span id="res"></span></footer>
+
+  <aside id="settings" hidden>
+    <div class="panel-head">
+      <h2>Shader settings</h2>
+      <button id="settings-close" class="icon" title="Close">&#10005;</button>
+    </div>
+    <div id="settings-body"></div>
+    <div class="panel-foot">
+      <button id="settings-reset">Reset to defaults</button>
+    </div>
+  </aside>
+
+  <aside id="blocker" class="popover" hidden>
+    <div class="panel-head">
+      <h2>Ad blocker</h2>
+      <label class="switch" title="Blocking on/off everywhere">
+        <input id="blocker-global" type="checkbox"><span></span>
+      </label>
+    </div>
+    <div class="blocker-body">
+      <div class="big"><span id="blocker-count">0</span><small>blocked on this page</small></div>
+      <div class="row">
+        <label for="blocker-site" id="blocker-site-label">Enabled on this site</label>
+        <label class="switch"><input id="blocker-site" type="checkbox"><span></span></label>
+      </div>
+      <div class="meta" id="blocker-total"></div>
+      <div class="meta" id="blocker-status"></div>
+      <details class="meta">
+        <summary>Filter lists</summary>
+        <ul id="blocker-lists"></ul>
+      </details>
+    </div>
+    <div class="panel-foot">
+      <button id="blocker-update">Update lists</button>
+    </div>
+  </aside>
+
+  <script src="settings.js"></script>
+  <script src="shader.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

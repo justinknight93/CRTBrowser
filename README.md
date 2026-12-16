@@ -1,0 +1,85 @@
+# CRT Browser
+
+A tiny Electron web browser that shows every page on a 4:3 CRT: barrel curvature, scanlines, an aperture-grille phosphor mask, color fringing, glow, vignette, flicker, sync jitter and grain. All of it is adjustable.
+
+## Run
+
+```bash
+npm install
+npm start
+```
+
+## How it works
+
+```
+hidden offscreen BrowserWindow (fixed 4:3 resolution)
+        │  paint → BGRA bitmap
+        ▼
+UI window → WebGL texture → CRT fragment shader → 4:3 canvas
+        │
+        └─ mouse/keys mapped back through the curvature → sendInputEvent
+```
+
+- `main.js`: browser windows (each one a UI window plus a hidden offscreen page), new-window handling, the app menu, and fullscreen.
+- `blocker.js`: the ad blocker.
+- `renderer/settings.js`: the settings schema, the settings panel, and saving to localStorage.
+- `renderer/shader.js`: the WebGL program and CRT shader, plus a plain 2D fallback if WebGL isn't available.
+- `renderer/renderer.js`: draws frames, keeps the screen 4:3, and forwards input.
+
+## Settings
+
+Open them with the ⚙ button or **Cmd/Ctrl + ,**. They're saved between launches.
+
+- **Resolution**: the size the page renders at, from 320×240 to 1600×1200. That image is then scaled up to fill the tube. Lower is chunkier, and scanlines follow the source lines.
+- **Page zoom**: useful at low resolutions, so modern sites fit.
+- **Sharp pixels**: nearest-neighbour scaling instead of smooth.
+- Curvature, corner rounding, brightness, scanlines, phosphor mask, glow, color fringing, vignette, noise, flicker, sync jitter, and rolling bar.
+
+Double-click a slider to reset just that slider.
+
+## Windows and popups
+
+- Links that open in a new tab (`target=_blank`, Cmd/Ctrl-click, middle-click) and plain `window.open(url)` calls open as a new CRT window, cascaded from the one that opened it. Middle-click opens it behind the current window. **Cmd/Ctrl + N** opens a blank new window.
+- Popups that request a size, such as `window.open(url, name, 'width=…')`, are almost always sign-in, payment or share dialogs that need to talk back to the page that opened them. Electron can't render those offscreen, so they open as a normal window without the CRT effect, and logins keep working.
+
+## Ad blocker
+
+The shield at the top right of the toolbar is the blocker. Its badge shows how many requests were blocked on the current page. Click it to:
+
+- turn blocking on or off everywhere
+- turn it off for just the current site (the page reloads)
+- see the total blocked, check when the lists were last updated, and update them
+
+It uses **uBlock Origin's default filter lists**: uBlock filters (plus Badware risks, Privacy, Quick fixes, Unbreak and Resource abuse), EasyList, EasyPrivacy and Peter Lowe's list. They run through [Ghostery's adblocker engine](https://github.com/ghostery/adblocker), which supports network blocking, cosmetic (element-hiding) filters and uBO scriptlets. The lists are cached in the app's user-data folder and refreshed every 3 days.
+
+Why not the uBlock Origin extension itself? Electron only implements part of Chrome's extension API, and that part doesn't include what uBlock needs to block requests. The library that adds more extension support is GPL-licensed and doesn't support those APIs either. Running the same lists through a dedicated engine gets you the blocking without that fragility.
+
+## Fullscreen
+
+- When a page goes fullscreen (for example a video's fullscreen button), the page stays at its 4:3 resolution and the **CRT** goes fullscreen: the window fills the screen and the toolbar is hidden. Esc exits.
+- **View → CRT Full Screen** (Ctrl+Cmd+F on Mac, F11 elsewhere) or the green window button does the same thing on demand.
+
+## Shortcuts
+
+| Key | Action |
+| --- | --- |
+| Cmd/Ctrl + L | Address bar |
+| Cmd/Ctrl + R | Reload |
+| Cmd + [ / ] (Mac), Alt + ← / → | Back / forward |
+| F2 | Toggle CRT effect |
+| Cmd/Ctrl + , | Shader settings |
+| Cmd/Ctrl + Shift + B | Ad blocker panel |
+| Cmd/Ctrl + N | New window |
+| Cmd/Ctrl + W | Close window |
+| Ctrl+Cmd+F (Mac), F11 | CRT full screen |
+| Alt+Cmd+J (Mac), Ctrl+Shift+J | DevTools for the page |
+
+## If it won't start
+
+Run `npm start` from a terminal so you can see its output. Main-process errors are also shown in a dialog and written to `startup-error.log` in the project folder. If the ad-blocker package is missing, the browser still opens and the shield tells you to run `npm install`.
+
+## Limitations
+
+- Frames are copied as raw pixels from the offscreen page, so the highest resolutions use more CPU.
+- New tabs open as separate windows; there's no tab strip.
+- Native `<select>` dropdowns and file pickers render outside the page bitmap, so they may not show through the shader.

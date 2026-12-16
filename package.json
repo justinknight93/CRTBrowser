@@ -1,0 +1,17 @@
+{
+  "name": "crt-browser",
+  "version": "1.0.0",
+  "description": "A tiny Electron web browser that renders every page through a CRT shader",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "debug": "electron --enable-logging ."
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.7.0"
+  },
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3"
+  }
+}

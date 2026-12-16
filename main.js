@@ -1,0 +1,439 @@
+// Main process.
+//
+// Each browser window is a pair:
+//   - ui:   a visible window with the toolbar and the CRT canvas
+//   - page: a hidden offscreen window that actually loads the site at a fixed 4:3 size
+//
+// The page's painted frames are sent to the ui, which draws them through the CRT
+// shader. Mouse and keyboard input on the canvas is mapped back through the screen
+// curvature and injected into the page with sendInputEvent.
+//
+// Links that open a new tab or window (target=_blank, window.open, Cmd/middle-click)
+// get a new CRT browser window of their own. Sized script popups (sign-in, payment)
+// open as plain windows instead, because they need window.opener and Electron can't
+// render an opener-linked popup offscreen.
+
+const { app, BrowserWindow, Menu, ipcMain, session, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+// ---- Startup diagnostics -----------------------------------------------------
+// Errors in the main process are written to startup-error.log next to this file
+// (when running from source) and shown in a dialog, instead of failing silently.
+const ERROR_LOG = path.join(__dirname, 'startup-error.log');
+try { fs.rmSync(ERROR_LOG, { force: true }); } catch (_) {} // fresh log each launch
+function reportError(where, err) {
+  const text = `[${new Date().toISOString()}] ${where}: ${(err && err.stack) || err}\n`;
+  console.error(text);
+  if (!app.isPackaged) { try { fs.appendFileSync(ERROR_LOG, text); } catch (_) {} }
+  return text;
+}
+process.on('uncaughtException', (err) => {
+  const text = reportError('uncaughtException', err);
+  if (app.isReady()) dialog.showErrorBox('CRT Browser error', text);
+});
+process.on('unhandledRejection', (err) => {
+  // Harmless: a script injection raced a page that navigated away.
+  if (/Render frame was disposed/.test(String(err && err.message))) return;
+  reportError('unhandledRejection', err);
+});
+
+// The ad blocker is optional: if its package is missing (e.g. `npm install` wasn't
+// run), the browser still starts and the shield explains what's wrong.
+let Blocker = null;
+let blockerLoadError = null;
+try {
+  ({ Blocker } = require('./blocker'));
+} catch (err) {
+  blockerLoadError = /Cannot find module/.test(err.message)
+    ? 'Ad blocker package not installed. Run `npm install` in the project folder.'
+    : String(err.message);
+  reportError('loading ad blocker', err);
+}
+
+const HOME_URL = 'https://example.com';
+const FRAME_RATE = 60;
+const PARTITION = 'persist:crt-browser';
+const isMac = process.platform === 'darwin';
+
+const PAGE_PREFS = {
+  offscreen: true,
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+};
+
+const browsers = new Set();
+let blocker = null;
+
+function alive(win) { return win && !win.isDestroyed(); }
+
+function normalizeUrl(input) {
+  const text = String(input || '').trim();
+  if (!text) return HOME_URL;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return text;               // has a scheme
+  if (/^[^\s]+\.[^\s]{2,}$/.test(text) || text.startsWith('localhost')) return 'https://' + text;
+  return 'https://duckduckgo.com/?q=' + encodeURIComponent(text); // treat as a search
+}
+
+function browserForUi(webContents) {
+  for (const b of browsers) if (alive(b.ui) && b.ui.webContents === webContents) return b;
+  return null;
+}
+function browserForPageId(id) {
+  for (const b of browsers) if (alive(b.page) && b.page.webContents.id === id) return b;
+  return null;
+}
+function focusedBrowser() {
+  const win = BrowserWindow.getFocusedWindow();
+  for (const b of browsers) if (b.ui === win) return b;
+  return null;
+}
+
+// ---- New tabs / windows / popups ---------------------------------------------
+
+function handleWindowOpen(webContents, opener) {
+  webContents.setWindowOpenHandler(({ url, disposition, referrer, postBody }) => {
+    if (disposition === 'new-window') {
+      // window.open(url, name, 'width=…') — almost always a sign-in / payment / share
+      // popup that talks back to its opener. Show it as a normal window so that works.
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          show: true,
+          autoHideMenuBar: true,
+          backgroundColor: '#ffffff',
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+        },
+      };
+    }
+    if (disposition === 'foreground-tab' || disposition === 'background-tab') {
+      const loadOptions = {};
+      if (referrer && referrer.url) loadOptions.httpReferrer = referrer;
+      if (postBody) {
+        loadOptions.postData = postBody.data;
+        loadOptions.extraHeaders = `Content-Type: ${postBody.contentType}`;
+      }
+      new Browser({ url, loadOptions, opener, background: disposition === 'background-tab' });
+    }
+    return { action: 'deny' };
+  });
+  // Plain popups get the same treatment for anything they open.
+  webContents.on('did-create-window', (child) => handleWindowOpen(child.webContents, opener));
+}
+
+// ---- One browser window ------------------------------------------------------
+
+class Browser {
+  constructor({ url, loadOptions, background = false, opener = null }) {
+    this.pageSize = { width: 1024, height: 768 };
+    this.pageZoom = 1;
+    this.crtFullscreen = false;
+    this.pageInHtmlFullscreen = false;
+    this.closing = false;
+    browsers.add(this);
+
+    // Cascade new windows from the one that opened them.
+    const bounds = opener && alive(opener.ui) && !opener.ui.isFullScreen() ? opener.ui.getBounds() : null;
+    this.ui = new BrowserWindow({
+      width: bounds ? bounds.width : 1100,
+      height: bounds ? bounds.height : 900,
+      ...(bounds ? { x: bounds.x + 28, y: bounds.y + 28 } : {}),
+      minWidth: 480,
+      minHeight: 400,
+      show: false,
+      backgroundColor: '#161616',
+      title: 'CRT Browser',
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    this.ui.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+    this.ui.once('ready-to-show', () => (background ? this.ui.showInactive() : this.ui.show()));
+
+    // Green button / OS fullscreen also switches to CRT fullscreen (chrome hidden).
+    this.ui.on('enter-full-screen', () => { if (!this.crtFullscreen) this.setCrtFullscreen(true); });
+    this.ui.on('leave-full-screen', () => { if (this.crtFullscreen) this.setCrtFullscreen(false); });
+    this.ui.webContents.on('did-finish-load', () => {
+      this.sendNavState();
+      this.sendBlockerState();
+      if (alive(this.page)) this.page.webContents.invalidate(); // send a fresh frame
+    });
+    this.ui.on('closed', () => this.destroy());
+
+    this.page = new BrowserWindow({
+      show: false,
+      width: this.pageSize.width,
+      height: this.pageSize.height,
+      useContentSize: true,
+      fullscreenable: false,
+      webPreferences: { ...PAGE_PREFS, partition: PARTITION },
+    });
+    this.wirePage();
+    this.page.webContents.loadURL(url || HOME_URL, loadOptions).catch(() => {}); // failures handled in did-fail-load
+  }
+
+  send(channel, payload) {
+    if (alive(this.ui)) this.ui.webContents.send(channel, payload);
+  }
+
+  wirePage() {
+    const page = this.page;
+    const wc = page.webContents;
+    const pageId = wc.id;
+    wc.setFrameRate(FRAME_RATE);
+
+    // Ship every painted frame to the UI window as raw BGRA pixels.
+    wc.on('paint', (_event, _dirty, image) => {
+      if (!alive(this.ui)) return;
+      const { width, height } = image.getSize();
+      if (!width || !height) return;
+      this.ui.webContents.send('frame', { width, height, data: image.toBitmap() });
+    });
+
+    wc.on('cursor-changed', (_event, type) => this.send('cursor', type));
+
+    handleWindowOpen(wc, this);
+
+    // HTML fullscreen (e.g. a video's fullscreen button): fill the CRT, take the
+    // window fullscreen, and keep the page itself at its normal 4:3 resolution.
+    wc.on('enter-html-full-screen', () => {
+      this.pageInHtmlFullscreen = true;
+      setImmediate(() => this.enforcePageSize());
+      this.setCrtFullscreen(true);
+    });
+    wc.on('leave-html-full-screen', () => {
+      this.pageInHtmlFullscreen = false;
+      setImmediate(() => this.enforcePageSize());
+      this.setCrtFullscreen(false);
+    });
+    page.on('resize', () => setImmediate(() => this.enforcePageSize()));
+
+    for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated',
+                      'did-start-loading', 'did-stop-loading']) {
+      wc.on(ev, () => this.sendNavState());
+    }
+    wc.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument && blocker) blocker.resetCount(pageId);
+    });
+    wc.on('did-navigate', () => this.sendBlockerState());
+    wc.on('did-finish-load', () => wc.setZoomFactor(this.pageZoom));
+    wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+      if (isMainFrame && code !== -3) { // -3 = aborted, ignore
+        const html = `<body style="background:#111;color:#ccc;font:20px sans-serif;padding:40px">
+          <h1>Can't load this page</h1><p>${desc} (${code})</p><p>${url}</p></body>`;
+        wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+      }
+    });
+
+    // The page called window.close(): close the whole browser window.
+    page.on('closed', () => {
+      if (blocker) blocker.forget(pageId);
+      if (!this.closing && alive(this.ui)) this.ui.close();
+    });
+  }
+
+  destroy() {
+    this.closing = true;
+    browsers.delete(this);
+    if (alive(this.page)) this.page.destroy();
+  }
+
+  sendNavState() {
+    if (!alive(this.page)) return;
+    const wc = this.page.webContents;
+    this.send('nav-state', {
+      url: wc.getURL(),
+      title: wc.getTitle(),
+      canGoBack: wc.navigationHistory.canGoBack(),
+      canGoForward: wc.navigationHistory.canGoForward(),
+      loading: wc.isLoading(),
+    });
+  }
+
+  sendBlockerState() {
+    if (!alive(this.page)) return;
+    if (blocker) this.send('blocker-state', blocker.stateFor(this.page.webContents));
+    else this.send('blocker-state', {
+      status: 'error', error: blockerLoadError || 'Ad blocker unavailable', enabled: false,
+      host: '', siteEnabled: true, blocked: 0, total: 0, updatedAt: null, lists: [],
+    });
+  }
+
+  // Keep the offscreen page at exactly pageSize, whatever the page tries to do
+  // (e.g. HTML fullscreen on macOS would otherwise resize it to the whole display).
+  enforcePageSize() {
+    if (!alive(this.page)) return;
+    if (this.page.isFullScreen()) this.page.setFullScreen(false);
+    const [w, h] = this.page.getContentSize();
+    if (w !== this.pageSize.width || h !== this.pageSize.height) {
+      this.page.setContentSize(this.pageSize.width, this.pageSize.height);
+    }
+    this.page.webContents.invalidate();
+  }
+
+  setCrtFullscreen(on) {
+    this.crtFullscreen = on;
+    if (alive(this.ui) && this.ui.isFullScreen() !== on) this.ui.setFullScreen(on);
+    this.send('fullscreen', { on, page: this.pageInHtmlFullscreen });
+    // Leaving CRT fullscreen also takes the page out of its HTML fullscreen.
+    if (!on && this.pageInHtmlFullscreen && alive(this.page)) {
+      this.page.webContents.executeJavaScript(
+        'document.fullscreenElement && document.exitFullscreen()', true).catch(() => {});
+    }
+  }
+}
+
+// ---- Application menu ------------------------------------------------------
+
+function buildMenu() {
+  const onFocused = (fn) => () => { const b = focusedBrowser(); if (b) fn(b); };
+  const menuAction = (action, extra) => onFocused((b) => b.send('menu', { action, ...extra }));
+  const edit = (cmd) => menuAction('edit', { cmd });
+  const pageWc = (fn) => onFocused((b) => alive(b.page) && fn(b.page.webContents));
+
+  const template = [
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    {
+      label: 'File',
+      submenu: [
+        { label: 'New Window', accelerator: 'CmdOrCtrl+N',
+          click: () => new Browser({ url: HOME_URL, opener: focusedBrowser() }) },
+        { label: 'Open Location…', accelerator: 'CmdOrCtrl+L', click: menuAction('focus-url') },
+        { type: 'separator' },
+        { label: 'Close Window', accelerator: 'CmdOrCtrl+W',
+          click: () => { const w = BrowserWindow.getFocusedWindow(); if (w) w.close(); } },
+        ...(isMac ? [] : [{ role: 'quit' }]),
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: edit('undo') },
+        { label: 'Redo', accelerator: isMac ? 'Shift+Cmd+Z' : 'Ctrl+Y', click: edit('redo') },
+        { type: 'separator' },
+        { label: 'Cut', accelerator: 'CmdOrCtrl+X', click: edit('cut') },
+        { label: 'Copy', accelerator: 'CmdOrCtrl+C', click: edit('copy') },
+        { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: edit('paste') },
+        { label: 'Select All', accelerator: 'CmdOrCtrl+A', click: edit('selectAll') },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: pageWc((wc) => wc.reload()) },
+        { label: 'Back', accelerator: isMac ? 'Cmd+[' : 'Alt+Left',
+          click: pageWc((wc) => wc.navigationHistory.goBack()) },
+        { label: 'Forward', accelerator: isMac ? 'Cmd+]' : 'Alt+Right',
+          click: pageWc((wc) => wc.navigationHistory.goForward()) },
+        { type: 'separator' },
+        { label: 'Toggle CRT Effect', accelerator: 'F2', click: menuAction('toggle-crt') },
+        { label: 'Shader Settings…', accelerator: 'CmdOrCtrl+,', click: menuAction('toggle-settings') },
+        { label: 'Ad Blocker…', accelerator: 'CmdOrCtrl+Shift+B', click: menuAction('toggle-blocker') },
+        { type: 'separator' },
+        { label: 'CRT Full Screen', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11',
+          click: onFocused((b) => b.setCrtFullscreen(!b.crtFullscreen)) },
+        { type: 'separator' },
+        { label: 'Page Developer Tools', accelerator: isMac ? 'Alt+Cmd+J' : 'Ctrl+Shift+J',
+          click: pageWc((wc) => wc.openDevTools({ mode: 'detach' })) },
+        { label: 'UI Developer Tools', accelerator: isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I',
+          click: onFocused((b) => b.ui.webContents.openDevTools({ mode: 'detach' })) },
+      ],
+    },
+    ...(isMac ? [{ role: 'windowMenu' }] : []),
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ---- IPC from UI windows -----------------------------------------------------
+
+// Route each message to the browser whose UI sent it.
+function on(channel, handler) {
+  ipcMain.on(channel, (e, ...args) => {
+    const b = browserForUi(e.sender);
+    if (b) handler(b, ...args);
+  });
+}
+const withPage = (fn) => (b, ...args) => { if (alive(b.page)) fn(b.page.webContents, ...args); };
+
+on('navigate', withPage((wc, input) => wc.loadURL(normalizeUrl(input)).catch(() => {})));
+on('back', withPage((wc) => wc.navigationHistory.goBack()));
+on('forward', withPage((wc) => wc.navigationHistory.goForward()));
+on('reload', withPage((wc) => wc.reload()));
+on('focus-page', withPage((wc) => wc.focus()));
+on('input', withPage((wc, event) => wc.sendInputEvent(event)));
+
+on('set-page-size', (b, { width, height }) => {
+  b.pageSize = { width: Math.round(width), height: Math.round(height) };
+  b.enforcePageSize();
+});
+on('set-zoom', (b, zoom) => {
+  b.pageZoom = Number(zoom) || 1;
+  if (alive(b.page)) b.page.webContents.setZoomFactor(b.pageZoom);
+});
+on('set-fullscreen', (b, onOff) => b.setCrtFullscreen(!!onOff));
+
+const EDIT_CMDS = ['copy', 'cut', 'paste', 'selectAll', 'undo', 'redo'];
+on('edit', (b, { target, cmd }) => {
+  if (!EDIT_CMDS.includes(cmd)) return;
+  const win = target === 'ui' ? b.ui : b.page;
+  if (alive(win)) win.webContents[cmd]();
+});
+
+on('blocker-set-enabled', (_b, onOff) => blocker && blocker.setEnabled(onOff));
+on('blocker-set-site', (b, onOff) => {
+  if (!blocker || !alive(b.page)) return;
+  blocker.setSiteEnabled(blocker.stateFor(b.page.webContents).host, onOff);
+  b.page.webContents.reload(); // re-run the page with the new setting
+});
+on('blocker-update', () => blocker && blocker.update());
+
+// ---- App lifecycle ---------------------------------------------------------
+
+function startBlocker() {
+  if (!Blocker) return Promise.resolve();
+  blocker = new Blocker();
+  // Throttle badge updates: many requests can be blocked in a burst.
+  const dirty = new Set();
+  let timer = null;
+  blocker.on('change', (pageId) => {
+    if (pageId === null) for (const b of browsers) dirty.add(b); else {
+      const b = browserForPageId(pageId);
+      if (b) dirty.add(b);
+    }
+    if (!timer) timer = setTimeout(() => {
+      timer = null;
+      for (const b of dirty) b.sendBlockerState();
+      dirty.clear();
+    }, 150);
+  });
+  return blocker.init(session.fromPartition(PARTITION));
+}
+
+app.whenReady().then(async () => {
+  buildMenu();
+
+  // Give the filter lists a moment to load (instant once cached) so the first
+  // page is already filtered, but never hold the window up for long — and never
+  // let a blocker problem stop the window from opening.
+  try {
+    await Promise.race([startBlocker(), new Promise((r) => setTimeout(r, 2500))]);
+  } catch (err) {
+    reportError('starting ad blocker', err);
+  }
+  new Browser({ url: HOME_URL });
+
+  app.on('activate', () => { if (browsers.size === 0) new Browser({ url: HOME_URL }); });
+}).catch((err) => {
+  const text = reportError('startup', err);
+  dialog.showErrorBox('CRT Browser failed to start', text);
+});
+
+// Quit when the last window closes (on macOS too: it's launched from a terminal,
+// and an invisible app left running in the Dock is confusing).
+app.on('window-all-closed', () => app.quit());
+
+module.exports = { getBlocker: () => blocker, browsers };

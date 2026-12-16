@@ -22,6 +22,7 @@
     uniform float u_enabled;    // 0 = plain, 1 = CRT
 
     uniform float u_curvature;
+    uniform float u_overscan;   // fraction of the picture cropped away at the edges
     uniform float u_corner;
     uniform float u_brightness;
     uniform float u_scanlines;
@@ -68,11 +69,16 @@
         corner = 1.0 - smoothstep(0.92, 1.0, length(q));
       }
 
+      // From here on, 'glass' is the position on the tube and 'uv' is where we
+      // sample the page. Overscan zooms the page so its edges fall off the glass.
+      vec2 glass = uv;
+      uv = (uv - 0.5) * (1.0 - u_overscan) + 0.5;
+
       // Horizontal sync jitter, per source line.
       uv.x += (rand(vec2(u_time, floor(uv.y * u_src.y))) - 0.5) * 0.002 * u_jitter;
 
       // Chromatic aberration: stronger near the edges.
-      vec2 fromCenter = uv - 0.5;
+      vec2 fromCenter = glass - 0.5;
       float ca = u_aberration * (0.0015 + 0.008 * dot(fromCenter, fromCenter));
       vec3 col;
       col.r = tex(uv + vec2(ca, 0.0)).r;
@@ -90,7 +96,7 @@
       }
 
       // Scanlines: one per source line, capped so they never alias on small windows.
-      float lines = min(u_src.y, u_res.y * 0.5);
+      float lines = min(u_src.y, u_res.y * 0.5 / (1.0 - u_overscan));
       float s = sin(uv.y * lines * 3.14159);
       col *= 1.0 - u_scanlines * 0.8 * (1.0 - s * s);
 
@@ -103,7 +109,7 @@
       col *= mask;
 
       // Vignette.
-      float vig = max(uv.x * uv.y * (1.0 - uv.x) * (1.0 - uv.y) * 16.0, 1e-5);
+      float vig = max(glass.x * glass.y * (1.0 - glass.x) * (1.0 - glass.y) * 16.0, 1e-5);
       col *= pow(vig, 0.3 * u_vignette);
 
       // Rolling refresh bar, flicker, grain.
@@ -116,10 +122,18 @@
       gl_FragColor = vec4(col, 1.0);
     }`;
 
-  const UNIFORMS = ['curvature', 'corner', 'brightness', 'scanlines', 'mask', 'glow',
+  const UNIFORMS = ['curvature', 'overscan', 'corner', 'brightness', 'scanlines', 'mask', 'glow',
                     'aberration', 'vignette', 'noise', 'flicker', 'jitter', 'rollbar'];
 
-  // Same math as the GLSL curve(), used to map mouse positions.
+  // Screen position (0..1) -> page position (0..1): the same curvature and
+  // overscan the shader applies, so clicks land where the picture shows them.
+  function screenToPage(u, v, s) {
+    [u, v] = curve(u, v, s.curvature);
+    const k = 1 - s.overscan;
+    return [(u - 0.5) * k + 0.5, (v - 0.5) * k + 0.5];
+  }
+
+  // Same math as the GLSL curve().
   function curve(u, v, amount) {
     let x = u * 2 - 1;
     let y = v * 2 - 1;
@@ -233,5 +247,5 @@
     try { return create(canvas); } catch (err) { console.error(err); return createFallback(canvas); }
   }
 
-  window.CRT = { create: createAny, curve };
+  window.CRT = { create: createAny, curve, screenToPage };
 })();

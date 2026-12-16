@@ -20,6 +20,7 @@
 
     { section: 'Geometry' },
     { key: 'curvature', label: 'Curvature', type: 'range', min: 0, max: 0.4, step: 0.01, def: 0.18, fmt: pct },
+    { key: 'overscan', label: 'Overscan', type: 'range', min: 0, max: 0.25, step: 0.005, def: 0.03, fmt: pct },
     { key: 'corner', label: 'Corner rounding', type: 'range', min: 0, max: 0.3, step: 0.01, def: 0.06, fmt: pct },
 
     { section: 'Picture' },

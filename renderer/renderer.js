@@ -199,7 +199,7 @@
     const rect = canvas.getBoundingClientRect();
     let u = (e.clientX - rect.left) / rect.width;
     let v = (e.clientY - rect.top) / rect.height;
-    if (S.values.enabled && !crt.fallback) [u, v] = window.CRT.curve(u, v, S.values.curvature);
+    if (S.values.enabled && !crt.fallback) [u, v] = window.CRT.screenToPage(u, v, S.values);
     if (u < 0 || u > 1 || v < 0 || v > 1) return null;
     return { x: Math.round(u * pageW), y: Math.round(v * pageH) };
   }

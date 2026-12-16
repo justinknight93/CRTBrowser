@@ -128,3 +128,20 @@ input[type=range] { accent-color: #e6e6e6; }
   font-weight: 700;
   letter-spacing: 0.08em;
 }
+
+/* ---- Bookmarks ---- */
+#bookmarks { margin-top: 2em; }
+#bookmark-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(13em, 1fr)); gap: 0.6em; }
+#bookmark-list a {
+  display: block;
+  padding: 0.7em 0.9em;
+  background: #1b1b1b;
+  border: 1px solid #2c2c2c;
+  border-radius: 0.6em;
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+}
+#bookmark-list a:hover { background: #232323; border-color: #3a3a3a; }
+#bookmark-list .t { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#bookmark-list .u { display: block; margin-top: 0.2em; font-size: 0.8em; color: #8a8a8a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

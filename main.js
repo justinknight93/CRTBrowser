@@ -261,6 +261,7 @@ class Browser {
       canGoForward: wc.navigationHistory.canGoForward(),
       loading: wc.isLoading(),
       isHome: isHome(wc.getURL()),
+      isBookmarked: bookmarks.has(wc.getURL()),
     });
   }
 
@@ -322,6 +323,48 @@ class Browser {
 
 // ---- Application menu ------------------------------------------------------
 
+// ---- Bookmarks -------------------------------------------------------------------
+// Stored as JSON in the app's user-data folder; shared by all windows.
+
+const bookmarks = {
+  list: [],
+  file: null,
+  load() {
+    this.file = path.join(app.getPath('userData'), 'bookmarks.json');
+    try { this.list = JSON.parse(fs.readFileSync(this.file, 'utf8')).filter((b) => b && b.url); } catch (_) { this.list = []; }
+  },
+  save() {
+    fs.promises.writeFile(this.file, JSON.stringify(this.list, null, 2)).catch((err) => reportError('saving bookmarks', err));
+  },
+  has(url) { return this.list.some((b) => b.url === url); },
+  add(url, title) {
+    if (!url || isHome(url) || /^(data|about|devtools):/.test(url) || this.has(url)) return;
+    this.list.push({ url, title: title || url, added: Date.now() });
+    this.changed();
+  },
+  remove(url) {
+    const before = this.list.length;
+    this.list = this.list.filter((b) => b.url !== url);
+    if (this.list.length !== before) this.changed();
+  },
+  toggle(url, title) { if (this.has(url)) this.remove(url); else this.add(url, title); },
+  changed() {
+    this.save();
+    buildMenu();
+    for (const b of browsers) {
+      b.send('bookmarks', this.list);
+      b.sendNavState();
+      if (alive(b.page) && isHome(b.page.webContents.getURL())) b.page.webContents.send('home:bookmarks', this.list);
+    }
+  },
+};
+
+function openBookmark(url, newWindow) {
+  const b = focusedBrowser() || [...browsers].pop();
+  if (newWindow || !b) new Browser({ url, opener: b });
+  else if (alive(b.page)) b.page.webContents.loadURL(url).catch(() => {});
+}
+
 function buildMenu() {
   const onFocused = (fn) => () => { const b = focusedBrowser(); if (b) fn(b); };
   const menuAction = (action, extra) => onFocused((b) => b.send('menu', { action, ...extra }));
@@ -379,6 +422,21 @@ function buildMenu() {
           click: onFocused((b) => b.ui.webContents.openDevTools({ mode: 'detach' })) },
       ],
     },
+    {
+      label: 'Bookmarks',
+      submenu: [
+        { label: 'Bookmark This Page', accelerator: 'CmdOrCtrl+D',
+          click: onFocused((b) => alive(b.page) && bookmarks.toggle(b.page.webContents.getURL(), b.page.webContents.getTitle())) },
+        { label: 'Show Bookmarks…', accelerator: 'CmdOrCtrl+Shift+O', click: menuAction('toggle-bookmarks') },
+        { type: 'separator' },
+        ...(bookmarks.list.length
+          ? bookmarks.list.slice(0, 50).map((bm) => ({
+            label: bm.title.length > 60 ? bm.title.slice(0, 57) + '…' : bm.title,
+            click: (_item, _win, event) => openBookmark(bm.url, event && (event.metaKey || event.ctrlKey)),
+          }))
+          : [{ label: 'No bookmarks yet', enabled: false }]),
+      ],
+    },
     ...(isMac ? [{ role: 'windowMenu' }] : []),
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -401,6 +459,16 @@ on('forward', withPage((wc) => wc.navigationHistory.goForward()));
 on('reload', withPage((wc) => wc.reload()));
 on('home', withPage((wc) => wc.loadURL(HOME_URL).catch(() => {})));
 on('open-media', (b, filePath) => b.playFile(filePath));
+
+on('bookmarks-get', (b) => b.send('bookmarks', bookmarks.list));
+on('bookmark-toggle', (b) => alive(b.page) && bookmarks.toggle(b.page.webContents.getURL(), b.page.webContents.getTitle()));
+on('bookmark-remove', (_b, url) => bookmarks.remove(url));
+on('bookmark-open', (b, url, newWindow) => {
+  if (!/^(https?|file):/i.test(url)) return;
+  if (newWindow) new Browser({ url, opener: b });
+  else if (alive(b.page)) b.page.webContents.loadURL(url).catch(() => {});
+});
+ipcMain.handle('home:bookmarks', (e) => (isHome(e.sender.getURL()) ? bookmarks.list : []));
 
 // The home page's "Choose file…" button. Only the home page may ask.
 ipcMain.handle('home:open-file', async (e) => {
@@ -498,6 +566,7 @@ function startBlocker() {
 }
 
 app.whenReady().then(async () => {
+  bookmarks.load();
   buildMenu();
   setupPermissions(session.fromPartition(PARTITION));
 

@@ -46,6 +46,7 @@ UI window → WebGL texture → CRT fragment shader → 4:3 canvas
 
 - `main.js`: browser windows (each one a UI window plus a hidden offscreen page), new-window handling, the app menu, and fullscreen.
 - `blocker.js`: the ad blocker.
+- `renderer/masks.js`, `masks/presets.js`: the MiSTer shadow-mask parser and bundled presets.
 - `home/`: the built-in home page and media player. `page-preload.js` gives it a file picker and receives dropped files.
 - `renderer/settings.js`: the settings schema, the settings panel, and saving to localStorage.
 - `renderer/shader.js`: the WebGL program and CRT shader, plus a plain 2D fallback if WebGL isn't available.
@@ -60,9 +61,30 @@ Open them with the ⚙ button or **Cmd/Ctrl + ,**. They're saved between launche
 - **Sharp pixels**: nearest-neighbour scaling instead of smooth.
 - **Integer scale**: makes the screen the largest whole multiple of the resolution that fits the window, in real display pixels, so every source pixel and scanline is the same height. The status bar shows the current multiple, e.g. `640 × 480 · 2×`.
 - **Overscan**: renders the page with a hidden border around the visible area, so its edges fall off the glass like a real CRT. The visible resolution and scanline positions don't change; the page just gets a little larger behind the bezel. 0% shows the whole page.
+- **Shadow mask**: see below.
 - Curvature, corner rounding, brightness, scanlines, phosphor mask, glow, color fringing, vignette, noise, flicker, sync jitter, and rolling bar.
 
 Double-click a slider to reset just that slider.
+
+## Shadow masks
+
+Shadow masks use the [MiSTer FPGA format](https://github.com/MiSTer-devel/ShadowMasks_MiSTer) and behave the way MiSTer applies them:
+
+- Each mask cell is `CIO` in hex: `C` picks the colour channels that are lit (4 = red, 2 = green, 1 = blue), `I` is the "on" brightness for those channels (100% + I × 6.25%), and `O` is the "off" brightness for the rest (O × 6.25%). Old one-digit (v1) files work too.
+- The mask is tiled 1:1 over real display pixels. If a file has `Resolution=` variants, the last one that fits the screen's pixel height is used, and the settings panel shows which one.
+- **Size** (1×–4×) and **Rotate 90°** match MiSTer's 2× and rotated modes. Larger sizes suit Retina screens.
+- **Strength** blends between no mask (0%) and the exact MiSTer result (100%).
+
+Twelve presets are included in `masks/presets.js`: 8 RGB (Aperture Grille, Sony PVM, PVM-2530, Consumer TV, Commodore 1084, JVC, VGA, Wells Gardner K7901) and 4 monochrome (Aperture Grille, Trinitron, PVM, S-Slot). To add another, paste its `.txt` contents from the repo into that file. *Simple RGB (built-in)* is the original procedural stripe mask.
+
+The MiSTer repo doesn't state a license, so the bundled presets keep their original headers and author credits. Check with the authors before you distribute builds that include them.
+
+## Bookmarks
+
+- Click the ☆ in the address bar or press **Cmd/Ctrl+D** to bookmark the current page (click again to remove it).
+- The bookmark button next to the address bar opens the list. Click an entry to open it, Cmd/Ctrl-click or middle-click to open it in a new window, and ✕ to remove it.
+- There's also a **Bookmarks** menu in the menu bar, and the home page lists your bookmarks.
+- Bookmarks are stored in `bookmarks.json` in the app's user-data folder and shared by all windows.
 
 ## Windows and popups
 
@@ -92,6 +114,8 @@ Why not the uBlock Origin extension itself? Electron only implements part of Chr
 | --- | --- |
 | Cmd/Ctrl + L | Address bar |
 | Cmd/Ctrl + O | Play a video file |
+| Cmd/Ctrl + D | Bookmark this page |
+| Cmd/Ctrl + Shift + O | Show bookmarks |
 | Cmd/Ctrl + Shift + H | Home |
 | Cmd/Ctrl + R | Reload |
 | Cmd + [ / ] (Mac), Alt + ← / → | Back / forward |

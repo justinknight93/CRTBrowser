@@ -26,7 +26,11 @@
     uniform float u_corner;
     uniform float u_brightness;
     uniform float u_scanlines;
-    uniform float u_mask;
+    uniform float u_mask;       // mask strength
+    uniform float u_maskMode;   // 0 = none, 1 = built-in RGB stripes, 2 = MiSTer mask texture
+    uniform sampler2D u_maskTex;
+    uniform vec2  u_maskDim;    // mask size in cells
+    uniform float u_maskScale;  // screen pixels per mask cell
     uniform float u_glow;
     uniform float u_aberration;
     uniform float u_vignette;
@@ -107,13 +111,20 @@
       float s = sin(glass.y * lines * 3.14159);
       col *= 1.0 - u_scanlines * 0.8 * (1.0 - s * s);
 
-      // Aperture-grille RGB mask.
-      float m = mod(gl_FragCoord.x, 3.0);
-      vec3 mask = vec3(1.0 - 0.3 * u_mask);
-      if (m < 1.0)      mask.r = 1.0 + 0.15 * u_mask;
-      else if (m < 2.0) mask.g = 1.0 + 0.15 * u_mask;
-      else              mask.b = 1.0 + 0.15 * u_mask;
-      col *= mask;
+      // Shadow mask, in real screen pixels (top-left origin like MiSTer).
+      if (u_maskMode > 1.5) {
+        vec2 p = floor(vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y) / u_maskScale);
+        vec2 cell = mod(p, u_maskDim);
+        vec3 mk = texture2D(u_maskTex, (cell + 0.5) / u_maskDim).rgb * 2.0;
+        col *= mix(vec3(1.0), mk, u_mask);
+      } else if (u_maskMode > 0.5) {
+        float m = mod(floor(gl_FragCoord.x / u_maskScale), 3.0);
+        vec3 mask = vec3(1.0 - 0.3 * u_mask);
+        if (m < 1.0)      mask.r = 1.0 + 0.15 * u_mask;
+        else if (m < 2.0) mask.g = 1.0 + 0.15 * u_mask;
+        else              mask.b = 1.0 + 0.15 * u_mask;
+        col *= mask;
+      }
 
       // Vignette.
       float vig = max(glass.x * glass.y * (1.0 - glass.x) * (1.0 - glass.y) * 16.0, 1e-5);
@@ -194,10 +205,35 @@
     const u = { res: loc('u_res'), vis: loc('u_vis'), page: loc('u_page'), time: loc('u_time'), enabled: loc('u_enabled') };
     for (const name of UNIFORMS) u[name] = loc('u_' + name);
     gl.uniform1i(loc('u_tex'), 0);
+    gl.uniform1i(loc('u_maskTex'), 1);
+    u.maskMode = loc('u_maskMode');
+    u.maskDim = loc('u_maskDim');
+    u.maskScale = loc('u_maskScale');
+
+    // Mask texture on unit 1: one texel per mask cell, nearest filtering.
+    const maskTex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, maskTex);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+                          [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) {
+      gl.texParameteri(gl.TEXTURE_2D, k, v);
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]));
+    gl.activeTexture(gl.TEXTURE0);
+    let maskDim = null; // [w, h] when a texture mask is loaded
 
     let texW = 1, texH = 1, filter = null;
 
     return {
+      // m = { w, h, data } from Masks.texels(), or null to clear.
+      setMask(m) {
+        if (!m) { maskDim = null; return; }
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, maskTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, m.w, m.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, m.data);
+        gl.activeTexture(gl.TEXTURE0);
+        maskDim = [m.w, m.h];
+      },
       upload(width, height, bytes) {
         gl.bindTexture(gl.TEXTURE_2D, tex);
         if (width === texW && height === texH) {
@@ -223,6 +259,10 @@
         gl.uniform1f(u.time, timeSec);
         gl.uniform1f(u.enabled, s.enabled ? 1 : 0);
         for (const name of UNIFORMS) gl.uniform1f(u[name], s[name]);
+        const mode = s.maskType === 'off' ? 0 : s.maskType === 'builtin' ? 1 : maskDim ? 2 : 0;
+        gl.uniform1f(u.maskMode, mode);
+        gl.uniform2f(u.maskDim, maskDim ? maskDim[0] : 1, maskDim ? maskDim[1] : 1);
+        gl.uniform1f(u.maskScale, s.maskSize || 1);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       },
     };
@@ -238,6 +278,7 @@
     console.warn('WebGL unavailable: CRT effect disabled, using plain 2D output.');
     return {
       fallback: true,
+      setMask() {},
       upload(width, height, bytes) {
         if (!image || image.width !== width || image.height !== height) {
           image = bctx.createImageData(width, height);

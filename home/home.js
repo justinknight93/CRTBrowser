@@ -230,6 +230,26 @@
     refreshDevices(); // names become available once access is granted
   };
 
+  // ---- Bookmarks ----------------------------------------------------------------------
+  function renderBookmarks(list) {
+    const box = $('bookmark-list');
+    box.innerHTML = '';
+    for (const bm of list || []) {
+      const a = document.createElement('a');
+      a.href = bm.url;
+      const t = document.createElement('span'); t.className = 't'; t.textContent = bm.title;
+      const u = document.createElement('span'); u.className = 'u';
+      try { u.textContent = new URL(bm.url).host || bm.url; } catch (_) { u.textContent = bm.url; }
+      a.append(t, u);
+      box.appendChild(a);
+    }
+    $('bookmarks').hidden = !(list && list.length);
+  }
+  if (crt) {
+    crt.getBookmarks().then(renderBookmarks).catch(() => {});
+    crt.onBookmarks(renderBookmarks);
+  }
+
   // ---- Start ------------------------------------------------------------------------
   refreshDevices();
   playFromHash();

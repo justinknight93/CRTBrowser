@@ -16,7 +16,13 @@
     </button>
     <form id="urlform">
       <input id="url" type="text" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+      <button type="button" id="star" title="Bookmark this page (Cmd/Ctrl+D)" hidden>
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      </button>
     </form>
+    <button id="bookmarks-btn" class="icon" title="Bookmarks">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+    </button>
     <button id="crt-btn" class="pill on" title="Toggle CRT effect (F2)">CRT</button>
     <button id="settings-btn" class="icon" title="Shader settings">&#9881;</button>
     <span class="divider"></span>
@@ -49,6 +55,15 @@
     </div>
   </aside>
 
+  <aside id="bookmarks" class="popover" hidden>
+    <div class="panel-head">
+      <h2>Bookmarks</h2>
+      <button id="bm-add" class="small">Bookmark this page</button>
+    </div>
+    <ul id="bm-list"></ul>
+    <p id="bm-empty" class="meta">No bookmarks yet. Press Cmd/Ctrl+D or the star in the address bar to add the current page.</p>
+  </aside>
+
   <aside id="blocker" class="popover" hidden>
     <div class="panel-head">
       <h2>Ad blocker</h2>
@@ -74,6 +89,8 @@
     </div>
   </aside>
 
+  <script src="../masks/presets.js"></script>
+  <script src="masks.js"></script>
   <script src="settings.js"></script>
   <script src="shader.js"></script>
   <script src="renderer.js"></script>

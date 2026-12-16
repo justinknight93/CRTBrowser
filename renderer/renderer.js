@@ -12,6 +12,7 @@
 
   // ---- Settings -------------------------------------------------------------------
   S.buildPanel($('settings-body'));
+  S.setOptions('maskType', window.Masks.options());
   $('settings-reset').onclick = () => S.reset();
 
   // vis: the visible resolution (what's on the glass, always 4:3).
@@ -52,7 +53,47 @@
   function closePopovers(except) {
     if (except !== blockerPanel) blockerPanel.hidden = true;
     if (except !== panel) panel.hidden = true;
+    if (except !== bookmarksPanel) bookmarksPanel.hidden = true;
   }
+
+  // ---- Bookmarks ------------------------------------------------------------------
+  const bookmarksPanel = $('bookmarks');
+  const bookmarksBtn = $('bookmarks-btn');
+
+  function toggleBookmarks(force) {
+    bookmarksPanel.hidden = force === undefined ? !bookmarksPanel.hidden : !force;
+    if (!bookmarksPanel.hidden) { closePopovers(bookmarksPanel); api.getBookmarks(); } else canvas.focus();
+  }
+  bookmarksBtn.onclick = () => toggleBookmarks();
+  $('star').onclick = () => api.toggleBookmark();
+  $('bm-add').onclick = () => api.toggleBookmark();
+
+  const hostOf = (url) => { try { return new URL(url).host || url; } catch (_) { return url; } };
+  api.onBookmarks((list) => {
+    const ul = $('bm-list');
+    ul.innerHTML = '';
+    for (const bm of list) {
+      const li = document.createElement('li');
+      const open = document.createElement('button');
+      open.className = 'open';
+      open.title = bm.url + '\nCmd/Ctrl-click or middle-click: new window';
+      const t = document.createElement('span'); t.className = 't'; t.textContent = bm.title;
+      const u = document.createElement('span'); u.className = 'u'; u.textContent = hostOf(bm.url);
+      open.append(t, u);
+      const go = (newWindow) => { api.openBookmark(bm.url, newWindow); if (!newWindow) toggleBookmarks(false); };
+      open.onclick = (e) => go(e.metaKey || e.ctrlKey);
+      open.onauxclick = (e) => { if (e.button === 1) go(true); };
+      const rm = document.createElement('button');
+      rm.className = 'rm';
+      rm.title = 'Remove';
+      rm.textContent = '✕';
+      rm.onclick = () => api.removeBookmark(bm.url);
+      li.append(open, rm);
+      ul.appendChild(li);
+    }
+    $('bm-empty').hidden = list.length > 0;
+  });
+  api.getBookmarks();
   function toggleBlocker(force) {
     blockerPanel.hidden = force === undefined ? !blockerPanel.hidden : !force;
     if (!blockerPanel.hidden) closePopovers(blockerPanel); else canvas.focus();
@@ -99,9 +140,13 @@
   // Close popovers on Escape or a click elsewhere.
   document.addEventListener('mousedown', (e) => {
     if (!blockerPanel.hidden && !blockerPanel.contains(e.target) && !blockerBtn.contains(e.target)) blockerPanel.hidden = true;
+    if (!bookmarksPanel.hidden && !bookmarksPanel.contains(e.target) && !bookmarksBtn.contains(e.target)) bookmarksPanel.hidden = true;
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !blockerPanel.hidden) { blockerPanel.hidden = true; canvas.focus(); }
+    if (e.key !== 'Escape') return;
+    if (!blockerPanel.hidden || !bookmarksPanel.hidden) {
+      blockerPanel.hidden = true; bookmarksPanel.hidden = true; canvas.focus();
+    }
   });
 
   // ---- Frames ---------------------------------------------------------------------
@@ -115,6 +160,7 @@
   canvas.addEventListener('webglcontextrestored', () => {
     crt = window.CRT.create(canvas);
     pending = pending || lastFrame;
+    applyMask(true);
   });
 
   const start = performance.now();
@@ -158,7 +204,36 @@
     screen.style.width = devW / dpr + 'px';
     screen.style.height = devH / dpr + 'px';
     $('res').textContent = `${vis[0]} × ${vis[1]}${label}`;
+    applyMask(); // MiSTer masks pick a variant by output height
   }
+
+  // ---- Shadow masks (MiSTer format) ---------------------------------------------------
+  let maskKey = '';
+  function applyMask(force) {
+    const id = S.values.maskType;
+    const isFile = id !== 'off' && id !== 'builtin';
+    if (!isFile) {
+      crt.setMask(null);
+      S.setInfo('maskInfo', id === 'builtin' ? 'Procedural RGB stripes.' : '');
+      maskKey = '';
+      return;
+    }
+    const mask = window.Masks.get(id);
+    if (!mask) { crt.setMask(null); S.setInfo('maskInfo', "Couldn't read this mask."); return; }
+    const sec = window.Masks.pickSection(mask, canvas.height);
+    const key = `${id}|${sec.res}|${S.values.maskRotate}`;
+    if (key !== maskKey || force) {
+      crt.setMask(window.Masks.texels(sec, S.values.maskRotate));
+      maskKey = key;
+    }
+    const variant = mask.sections.length > 1 ? ` · ${sec.res ? sec.res + 'p' : 'base'} variant` : '';
+    S.setInfo('maskInfo', `${sec.w}×${sec.h}${variant}${mask.author ? ' · by ' + mask.author : ''}`);
+  }
+
+  S.onChange((key) => {
+    if (key === null || key === 'maskType' || key === 'maskRotate') applyMask();
+  });
+
   new ResizeObserver(layout).observe(stage);
   // Moving the window to a display with a different pixel density.
   (function watchDpr() {
@@ -209,6 +284,12 @@
   });
 
   api.onNavState((s) => {
+    const bookmarkable = !s.isHome && /^(https?|file):/.test(s.url);
+    $('star').hidden = !bookmarkable;
+    $('star').classList.toggle('on', !!s.isBookmarked);
+    $('star').title = s.isBookmarked ? 'Remove bookmark (Cmd/Ctrl+D)' : 'Bookmark this page (Cmd/Ctrl+D)';
+    $('bm-add').disabled = !bookmarkable;
+    $('bm-add').textContent = s.isBookmarked ? 'Remove this page' : 'Bookmark this page';
     if (document.activeElement !== urlInput) urlInput.value = s.isHome || s.url.startsWith('data:') ? '' : s.url;
     $('back').disabled = !s.canGoBack;
     $('forward').disabled = !s.canGoForward;
@@ -242,6 +323,7 @@
       case 'toggle-crt': S.set('enabled', !S.values.enabled); break;
       case 'toggle-settings': toggleSettings(); break;
       case 'toggle-blocker': toggleBlocker(); break;
+      case 'toggle-bookmarks': toggleBookmarks(); break;
       case 'edit':
         // Edit commands go to the address bar / settings if they have focus, otherwise to the page.
         api.edit(isTextField(document.activeElement) ? 'ui' : 'page', cmd);

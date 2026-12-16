@@ -26,5 +26,10 @@ contextBridge.exposeInMainWorld('browser', {
   onCursor: (cb) => ipcRenderer.on('cursor', (_e, type) => cb(type)),
   onMenu: (cb) => ipcRenderer.on('menu', (_e, msg) => cb(msg)),
   onBlockerState: (cb) => ipcRenderer.on('blocker-state', (_e, state) => cb(state)),
+  getBookmarks: () => ipcRenderer.send('bookmarks-get'),
+  toggleBookmark: () => ipcRenderer.send('bookmark-toggle'),
+  removeBookmark: (url) => ipcRenderer.send('bookmark-remove', url),
+  openBookmark: (url, newWindow) => ipcRenderer.send('bookmark-open', url, !!newWindow),
+  onBookmarks: (cb) => ipcRenderer.on('bookmarks', (_e, list) => cb(list)),
   onFullscreen: (cb) => ipcRenderer.on('fullscreen', (_e, state) => cb(state)),
 });

@@ -27,10 +27,16 @@
     { section: 'Picture' },
     { key: 'brightness', label: 'Brightness', type: 'range', min: 0.5, max: 2, step: 0.01, def: 1.15, fmt: pct },
     { key: 'scanlines', label: 'Scanlines', type: 'range', min: 0, max: 1, step: 0.01, def: 0.5, fmt: pct },
-    { key: 'mask', label: 'Phosphor mask', type: 'range', min: 0, max: 1, step: 0.01, def: 0.4, fmt: pct },
     { key: 'glow', label: 'Glow', type: 'range', min: 0, max: 1, step: 0.01, def: 0.35, fmt: pct },
     { key: 'aberration', label: 'Color fringing', type: 'range', min: 0, max: 1, step: 0.01, def: 0.35, fmt: pct },
     { key: 'vignette', label: 'Vignette', type: 'range', min: 0, max: 1, step: 0.01, def: 0.5, fmt: pct },
+
+    { section: 'Shadow mask' },
+    { key: 'maskType', label: 'Mask', type: 'select', def: 'builtin', options: [['off', 'None'], ['builtin', 'Simple RGB (built-in)']] },
+    { key: 'mask', label: 'Strength', type: 'range', min: 0, max: 1, step: 0.01, def: 0.4, fmt: pct },
+    { key: 'maskSize', label: 'Size', type: 'select', def: 1, options: [[1, '1×'], [2, '2×'], [3, '3×'], [4, '4×']] },
+    { key: 'maskRotate', label: 'Rotate 90°', type: 'check', def: false },
+    { type: 'info', id: 'maskInfo' },
 
     { section: 'Signal' },
     { key: 'noise', label: 'Noise', type: 'range', min: 0, max: 1, step: 0.01, def: 0.25, fmt: pct },
@@ -39,6 +45,9 @@
     { key: 'rollbar', label: 'Rolling bar', type: 'range', min: 0, max: 1, step: 0.01, def: 0.3, fmt: pct },
   ];
   const FIELDS = SCHEMA.filter((f) => f.key);
+  const actionListeners = [];
+  const infos = {}; // id -> element
+  const buttons = {}; // action -> row element
 
   const defaults = () => Object.fromEntries(FIELDS.map((f) => [f.key, f.def]));
 
@@ -85,12 +94,59 @@
     if (c.val) c.val.textContent = f.fmt(values[key]);
   }
 
+  // Fill a <select> from [value, label, group?] entries, using <optgroup>s for groups.
+  function fillSelect(input, options) {
+    input.innerHTML = '';
+    const groups = {};
+    for (const [v, text, group] of options) {
+      const o = document.createElement('option');
+      o.value = String(v);
+      o.textContent = text;
+      if (group) {
+        if (!groups[group]) {
+          groups[group] = document.createElement('optgroup');
+          groups[group].label = group;
+          input.appendChild(groups[group]);
+        }
+        groups[group].appendChild(o);
+      } else input.appendChild(o);
+    }
+  }
+
+  // Replace a select's options at runtime (e.g. after loading a mask file).
+  function setOptions(key, options) {
+    const f = FIELDS.find((x) => x.key === key);
+    f.options = options;
+    const c = controls[key];
+    if (c) fillSelect(c.input, options);
+    if (!options.some(([v]) => String(v) === String(values[key]))) set(key, f.def);
+    else syncControl(key);
+  }
+
   function buildPanel(container) {
     for (const f of SCHEMA) {
       if (f.section) {
         const h = document.createElement('h3');
         h.textContent = f.section;
         container.appendChild(h);
+        continue;
+      }
+      if (f.type === 'info') {
+        const el = document.createElement('div');
+        el.className = 'info';
+        infos[f.id] = el;
+        container.appendChild(el);
+        continue;
+      }
+      if (f.type === 'button') {
+        const row = document.createElement('div');
+        row.className = 'row buttons';
+        const b = document.createElement('button');
+        b.textContent = f.label;
+        b.onclick = () => actionListeners.forEach((cb) => cb(f.action));
+        row.appendChild(b);
+        buttons[f.action] = row;
+        container.appendChild(row);
         continue;
       }
       const row = document.createElement('div');
@@ -104,12 +160,7 @@
       let input, val = null;
       if (f.type === 'select') {
         input = document.createElement('select');
-        for (const [v, text] of f.options) {
-          const o = document.createElement('option');
-          o.value = String(v);
-          o.textContent = text;
-          input.appendChild(o);
-        }
+        fillSelect(input, f.options);
         input.onchange = () => set(f.key, typeof f.def === 'number' ? Number(input.value) : input.value);
         row.appendChild(input);
       } else if (f.type === 'check') {
@@ -149,6 +200,10 @@
     set,
     reset,
     onChange: (cb) => listeners.push(cb),
+    onAction: (cb) => actionListeners.push(cb),
+    setOptions,
+    setInfo: (id, text) => { if (infos[id]) infos[id].textContent = text; },
+    showAction: (action, show) => { if (buttons[action]) buttons[action].hidden = !show; },
     buildPanel,
     resolution: () => values.resolution.split('x').map(Number),
   };

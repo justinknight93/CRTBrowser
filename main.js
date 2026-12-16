@@ -13,7 +13,7 @@
 // open as plain windows instead, because they need window.opener and Electron can't
 // render an opener-linked popup offscreen.
 
-const { app, BrowserWindow, Menu, ipcMain, session, dialog } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, dialog, clipboard } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
@@ -58,12 +58,19 @@ const FRAME_RATE = 60;
 const PARTITION = 'persist:crt-browser';
 const isMac = process.platform === 'darwin';
 
+// Clicks inside cross-site iframes (cookie banners, embedded players, CAPTCHAs,
+// "Sign in with…" buttons) never arrive in offscreen-rendered pages while each site
+// runs in its own process. Keeping iframes in their page's process fixes input, at
+// the cost of Chromium's site-isolation hardening against cross-site data leaks.
+app.commandLine.appendSwitch('disable-site-isolation-trials');
+
 const PAGE_PREFS = {
   offscreen: true,
   contextIsolation: true,
   nodeIntegration: false,
   sandbox: true,
-  preload: path.join(__dirname, 'page-preload.js'), // only active on the home page
+  preload: path.join(__dirname, 'page-preload.js'), // in-page <select> dropdowns + home page API
+  nodeIntegrationInSubFrames: true, // run that preload in iframes too (Node stays off; it's sandboxed)
 };
 
 const isHome = (url) => typeof url === 'string' && url.split(/[?#]/)[0] === HOME_URL;
@@ -165,6 +172,10 @@ class Browser {
     // Green button / OS fullscreen also switches to CRT fullscreen (chrome hidden).
     this.ui.on('enter-full-screen', () => { if (!this.crtFullscreen) this.setCrtFullscreen(true); });
     this.ui.on('leave-full-screen', () => { if (this.crtFullscreen) this.setCrtFullscreen(false); });
+    // The page lives in a hidden window, so it never has focus on its own. Mirror the
+    // UI window's focus onto it so focus/blur events and document.hasFocus() work.
+    this.ui.on('focus', () => this.setPageFocus(true));
+    this.ui.on('blur', () => this.setPageFocus(false));
     this.ui.webContents.on('did-finish-load', () => {
       this.sendNavState();
       this.sendBlockerState();
@@ -193,6 +204,12 @@ class Browser {
     const wc = page.webContents;
     const pageId = wc.id;
     wc.setFrameRate(FRAME_RATE);
+    try {
+      wc.debugger.attach('1.3');
+      this.setPageFocus(alive(this.ui) && this.ui.isFocused());
+    } catch (err) {
+      reportError('attaching focus emulation', err);
+    }
 
     // Ship every painted frame to the UI window as raw BGRA pixels.
     wc.on('paint', (_event, _dirty, image) => {
@@ -204,6 +221,9 @@ class Browser {
     });
 
     wc.on('cursor-changed', (_event, type) => this.send('cursor', type));
+    // Right-click: Electron shows no menu by default, so build one (as a native menu
+    // at the cursor, over the CRT window).
+    wc.on('context-menu', (_event, params) => this.showContextMenu(params));
 
     handleWindowOpen(wc, this);
 
@@ -243,6 +263,119 @@ class Browser {
       if (blocker) blocker.forget(pageId);
       if (!this.closing && alive(this.ui)) this.ui.close();
     });
+  }
+
+  showContextMenu(p) {
+    if (!alive(this.page) || !alive(this.ui)) return;
+    const wc = this.page.webContents;
+    const items = [];
+    const sep = () => { if (items.length && items[items.length - 1].type !== 'separator') items.push({ type: 'separator' }); };
+    const open = (url, background) => new Browser({ url, opener: this, background });
+    const isWeb = (url) => /^(https?|file):/i.test(url || '');
+    const short = (t) => (t.length > 30 ? t.slice(0, 29).trim() + '…' : t);
+    const f = p.editFlags || {};
+
+    // Spelling suggestions.
+    if (p.misspelledWord) {
+      const sugg = (p.dictionarySuggestions || []).slice(0, 5);
+      for (const word of sugg) items.push({ label: word, click: () => wc.replaceMisspelling(word) });
+      if (!sugg.length) items.push({ label: 'No guesses found', enabled: false });
+      items.push({ label: 'Add to Dictionary', click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) });
+      sep();
+    }
+
+    if (p.linkURL) {
+      items.push(
+        { label: 'Open Link in New Window', enabled: isWeb(p.linkURL), click: () => open(p.linkURL) },
+        { label: 'Open Link in Background Window', enabled: isWeb(p.linkURL), click: () => open(p.linkURL, true) },
+        { label: 'Copy Link Address', click: () => clipboard.writeText(p.linkURL) },
+      );
+      sep();
+    }
+
+    if (p.mediaType === 'image' && p.srcURL) {
+      items.push(
+        { label: 'Open Image in New Window', enabled: isWeb(p.srcURL), click: () => open(p.srcURL) },
+        { label: 'Save Image As…', click: () => wc.downloadURL(p.srcURL) },
+        { label: 'Copy Image', click: () => wc.copyImageAt(p.x, p.y) },
+        { label: 'Copy Image Address', click: () => clipboard.writeText(p.srcURL) },
+      );
+      sep();
+    }
+
+    if (p.mediaType === 'video' || p.mediaType === 'audio') {
+      const m = p.mediaFlags || {};
+      // Act on the media element under the cursor.
+      const media = (js) => wc.executeJavaScript(`(() => { const el = document.elementFromPoint(${p.x}, ${p.y});
+        const m = el && (el.closest('video,audio') || el.querySelector('video,audio')); if (m) { ${js} } })()`, true).catch(() => {});
+      items.push(
+        { label: m.isPaused ? 'Play' : 'Pause', click: () => media('m.paused ? m.play() : m.pause();') },
+        { label: 'Mute', type: 'checkbox', checked: !!m.isMuted, click: () => media('m.muted = !m.muted;') },
+        { label: 'Loop', type: 'checkbox', checked: !!m.isLooping, click: () => media('m.loop = !m.loop;') },
+        { label: 'Show Controls', type: 'checkbox', checked: !!m.isControlsVisible, click: () => media('m.controls = !m.controls;') },
+      );
+      if (p.mediaType === 'video') items.push({ label: 'Full Screen', click: () => media('m.requestFullscreen();') });
+      if (isWeb(p.srcURL)) {
+        const kind = p.mediaType === 'video' ? 'Video' : 'Audio';
+        items.push({ type: 'separator' },
+          { label: `Open ${kind} in New Window`, click: () => open(p.srcURL) },
+          { label: `Save ${kind} As…`, click: () => wc.downloadURL(p.srcURL) },
+          { label: `Copy ${kind} Address`, click: () => clipboard.writeText(p.srcURL) });
+      }
+      sep();
+    }
+
+    if (p.isEditable) {
+      items.push(
+        { label: 'Undo', enabled: f.canUndo !== false, click: () => wc.undo() },
+        { label: 'Redo', enabled: f.canRedo !== false, click: () => wc.redo() },
+        { type: 'separator' },
+        { label: 'Cut', enabled: !!f.canCut, click: () => wc.cut() },
+        { label: 'Copy', enabled: !!f.canCopy, click: () => wc.copy() },
+        { label: 'Paste', enabled: f.canPaste !== false, click: () => wc.paste() },
+        { label: 'Paste and Match Style', enabled: f.canPaste !== false, click: () => wc.pasteAndMatchStyle() },
+        { label: 'Select All', enabled: f.canSelectAll !== false, click: () => wc.selectAll() },
+      );
+      sep();
+    } else if (p.selectionText && p.selectionText.trim()) {
+      const text = p.selectionText.trim();
+      items.push(
+        { label: 'Copy', click: () => wc.copy() },
+        { label: `Search DuckDuckGo for “${short(text)}”`, click: () => open('https://duckduckgo.com/?q=' + encodeURIComponent(text)) },
+      );
+      sep();
+    }
+
+    // Plain page: navigation and page actions.
+    if (!p.linkURL && !p.isEditable && !(p.selectionText || '').trim() && p.mediaType === 'none') {
+      const url = wc.getURL();
+      items.push(
+        { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
+        { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+        { label: 'Reload', click: () => wc.reload() },
+        { type: 'separator' },
+        { label: bookmarks.has(url) ? 'Remove Bookmark' : 'Bookmark This Page', enabled: !isHome(url) && isWeb(url),
+          click: () => bookmarks.toggle(url, wc.getTitle()) },
+        { label: 'View Page Source', enabled: /^https?:/i.test(url), click: () => open('view-source:' + url) },
+      );
+      sep();
+    }
+
+    // DevTools must be detached: a docked one would live in the hidden window.
+    items.push({ label: 'Inspect Element', click: () => {
+      if (!wc.isDevToolsOpened()) wc.openDevTools({ mode: 'detach' });
+      wc.inspectElement(p.x, p.y);
+    } });
+
+    Menu.buildFromTemplate(items).popup({ window: this.ui });
+  }
+
+  // Tell Chromium the hidden page is (or isn't) the focused one.
+  setPageFocus(on) {
+    if (!alive(this.page)) return;
+    const dbg = this.page.webContents.debugger;
+    if (!dbg.isAttached()) return;
+    dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: !!on }).catch(() => {});
   }
 
   destroy() {

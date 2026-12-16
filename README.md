@@ -131,8 +131,20 @@ Why not the uBlock Origin extension itself? Electron only implements part of Chr
 
 Run `npm start` from a terminal so you can see its output. Main-process errors are also shown in a dialog and written to `startup-error.log` in the project folder. If the ad-blocker package is missing, the browser still opens and the shield tells you to run `npm install`.
 
+## Input notes
+
+Two Chromium settings make clicks behave like a normal browser despite the page being drawn offscreen:
+
+- **Site isolation is turned off** (`disable-site-isolation-trials` in `main.js`). Without this, clicks inside cross-site iframes (cookie banners, embedded video players, CAPTCHAs, "Sign in with…" buttons) never arrive. The trade-off is that iframes share their page's process, which removes a layer of protection against cross-site data leaks. Delete that line to turn site isolation back on.
+- **Native popups are redrawn in the page.** Chromium draws dropdowns and pickers in separate popup windows that never appear in offscreen frames, so `page-preload.js` replaces them with in-page versions that show on the CRT. They fire the usual `input`/`change` events and work inside iframes:
+  - `<select>` dropdowns: open on click, press-drag-release, Space/Enter, or the arrow keys on Mac. Option groups, disabled options and type-to-find work.
+  - Date, date-and-time, month, week and time pickers: click the calendar/clock icon, or press Alt+↓ or F4. Arrow keys, Page Up/Down (Shift for years), Enter and Escape work, and `min`/`max` are respected.
+  - Colour picker: a saturation/brightness square, a hue slider, a hex field and presets. Escape reverts.
+- **Right-click shows a context menu** (a native menu at the cursor) with the usual items for links, images, video/audio, selected text, text fields (including spelling suggestions) and the page, plus Inspect Element.
+- **Focus is mirrored** from the visible window onto the hidden page (via Chromium's focus emulation), so focus/blur events and `document.hasFocus()` work. Search boxes show their suggestions, and menus close when you click away.
+
 ## Limitations
 
 - Frames are copied as raw pixels from the offscreen page, so the highest resolutions use more CPU.
 - New tabs open as separate windows; there's no tab strip.
-- Native `<select>` dropdowns and file pickers render outside the page bitmap, so they may not show through the shader.
+- `<datalist>` suggestions use Electron's own popup, which already renders on the CRT. The page's own `showPicker()` calls still open the native (invisible) pickers.

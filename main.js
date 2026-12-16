@@ -13,7 +13,7 @@
 // open as plain windows instead, because they need window.opener and Electron can't
 // render an opener-linked popup offscreen.
 
-const { app, BrowserWindow, Menu, ipcMain, session, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, dialog, clipboard, nativeTheme } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
@@ -543,7 +543,7 @@ function buildMenu() {
           click: pageWc((wc) => wc.navigationHistory.goForward()) },
         { type: 'separator' },
         { label: 'Toggle CRT Effect', accelerator: 'F2', click: menuAction('toggle-crt') },
-        { label: 'Shader Settings…', accelerator: 'CmdOrCtrl+,', click: menuAction('toggle-settings') },
+        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: menuAction('toggle-settings') },
         { label: 'Ad Blocker…', accelerator: 'CmdOrCtrl+Shift+B', click: menuAction('toggle-blocker') },
         { type: 'separator' },
         { label: 'CRT Full Screen', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11',
@@ -660,6 +660,14 @@ on('set-zoom', (b, zoom) => {
   if (alive(b.page)) b.page.webContents.setZoomFactor(b.pageZoom);
 });
 on('set-fullscreen', (b, onOff) => b.setCrtFullscreen(!!onOff));
+
+// The UI window's color theme: follow it with the native menu and dialogs, and
+// repaint the window background so light themes don't flash dark on open.
+on('set-theme', (b, info) => {
+  nativeTheme.themeSource = info && info.mode === 'light' ? 'light' : 'dark';
+  const bg = info && typeof info.bg === 'string' ? info.bg : '';
+  if (/^#[0-9a-f]{6}$/i.test(bg)) b.ui.setBackgroundColor(bg);
+});
 
 const EDIT_CMDS = ['copy', 'cut', 'paste', 'selectAll', 'undo', 'redo'];
 on('edit', (b, { target, cmd }) => {

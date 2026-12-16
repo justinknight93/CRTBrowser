@@ -3,6 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const api = window.browser;
   const S = window.Settings;
+  const Themes = window.Themes;
   const stage = $('stage');
   const screen = $('screen');
   const canvas = $('view');
@@ -35,6 +36,18 @@
   }
   S.onChange((key) => {
     if (key === null || ['resolution', 'overscan', 'zoom', 'enabled', 'integerScale'].includes(key)) applyOutput(key);
+  });
+
+  // ---- Theme ---------------------------------------------------------------------
+  // Paint the window chrome with the chosen palette, and tell the main process
+  // so the native menu / dialogs and the window background follow along.
+  function applyTheme() {
+    const t = Themes.apply(S.values.theme);
+    api.setTheme({ mode: t.light ? 'light' : 'dark', bg: t.vars.bg });
+  }
+  applyTheme();
+  S.onChange((key) => {
+    if (key === null || key === 'theme') applyTheme();
   });
 
   function toggleSettings(force) {

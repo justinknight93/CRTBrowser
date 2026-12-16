@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('browser', {
   setPageSize: (width, height) => ipcRenderer.send('set-page-size', { width, height }),
   setZoom: (zoom) => ipcRenderer.send('set-zoom', zoom),
   setFullscreen: (on) => ipcRenderer.send('set-fullscreen', on),
+  // Color theme: mode drives the native menu/dialogs, bg the window background.
+  setTheme: (info) => ipcRenderer.send('set-theme', info),
   input: (event) => ipcRenderer.send('input', event),
   edit: (target, cmd) => ipcRenderer.send('edit', { target, cmd }),
   focusPage: () => ipcRenderer.send('focus-page'),

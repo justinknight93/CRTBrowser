@@ -47,6 +47,7 @@ UI window → WebGL texture → CRT fragment shader → 4:3 canvas
 - `main.js`: browser windows (each one a UI window plus a hidden offscreen page), new-window handling, the app menu, and fullscreen.
 - `blocker.js`: the ad blocker.
 - `renderer/masks.js`, `masks/presets.js`: the MiSTer shadow-mask parser and bundled presets.
+- `renderer/themes.js`: the color themes for the browser UI.
 - `home/`: the built-in home page and media player. `page-preload.js` gives it a file picker and receives dropped files.
 - `renderer/settings.js`: the settings schema, the settings panel, and saving to localStorage.
 - `renderer/shader.js`: the WebGL program and CRT shader, plus a plain 2D fallback if WebGL isn't available.
@@ -56,6 +57,7 @@ UI window → WebGL texture → CRT fragment shader → 4:3 canvas
 
 Open them with the ⚙ button or **Cmd/Ctrl + ,**. They're saved between launches.
 
+- **Theme**: the window's color scheme, see below.
 - **Resolution**: the size the page renders at, from 320×240 to 1600×1200. That image is then scaled up to fill the tube. Lower is chunkier, and scanlines follow the source lines.
 - **Page zoom**: useful at low resolutions, so modern sites fit.
 - **Sharp pixels**: nearest-neighbour scaling instead of smooth.
@@ -65,6 +67,14 @@ Open them with the ⚙ button or **Cmd/Ctrl + ,**. They're saved between launche
 - Curvature, corner rounding, brightness, scanlines, phosphor mask, glow, color fringing, vignette, noise, flicker, sync jitter, and rolling bar.
 
 Double-click a slider to reset just that slider.
+
+## Themes
+
+The theme pick is in the settings panel under **Appearance**. It recolors the whole browser window — toolbar, settings panel, status bar and popovers — and the native menu and dialogs follow light themes too. Included themes:
+
+Dark (default), Light, Solarized Dark, Solarized Light, Dracula, Nord, Monokai, Gruvbox Dark, One Dark.
+
+Each theme is an entry in `renderer/themes.js` (a palette of CSS custom properties that `renderer/style.css` draws from). To add your own, copy an entry and change the colors; the CRT screen itself always stays black.
 
 ## Shadow masks
 
@@ -120,7 +130,7 @@ Why not the uBlock Origin extension itself? Electron only implements part of Chr
 | Cmd/Ctrl + R | Reload |
 | Cmd + [ / ] (Mac), Alt + ← / → | Back / forward |
 | F2 | Toggle CRT effect |
-| Cmd/Ctrl + , | Shader settings |
+| Cmd/Ctrl + , | Settings |
 | Cmd/Ctrl + Shift + B | Ad blocker panel |
 | Cmd/Ctrl + N | New window |
 | Cmd/Ctrl + W | Close window |

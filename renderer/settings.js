@@ -17,7 +17,18 @@
 
   // type: 'select' | 'check' | 'range'. fmt: how the value is shown next to the label.
   const pct = (v) => Math.round(v * 100) + "%";
+  const THEME_OPTIONS = (window.Themes ? window.Themes.list : [{ id: "dark", name: "Dark" }])
+    .map((t) => [t.id, t.name]);
   const SCHEMA = [
+    { section: "Appearance" },
+    {
+      key: "theme",
+      label: "Theme",
+      type: "select",
+      def: "dark",
+      options: THEME_OPTIONS,
+    },
+
     { section: "Output" },
     { key: "enabled", label: "CRT effect", type: "check", def: true },
     {
@@ -216,6 +227,8 @@
     }
     if (!RESOLUTIONS.includes(values.resolution))
       values.resolution = defaults().resolution;
+    if (window.Themes && !window.Themes.has(values.theme))
+      values.theme = defaults().theme;
     return values;
   }
 

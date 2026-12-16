@@ -191,7 +191,8 @@ class Browser {
       if (!alive(this.ui)) return;
       const { width, height } = image.getSize();
       if (!width || !height) return;
-      this.ui.webContents.send('frame', { width, height, data: image.toBitmap() });
+      const [pageWidth, pageHeight] = page.getContentSize();
+      this.ui.webContents.send('frame', { width, height, pageWidth, pageHeight, data: image.toBitmap() });
     });
 
     wc.on('cursor-changed', (_event, type) => this.send('cursor', type));

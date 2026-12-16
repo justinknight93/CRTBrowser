@@ -33,7 +33,8 @@ Open them with the ⚙ button or **Cmd/Ctrl + ,**. They're saved between launche
 - **Resolution**: the size the page renders at, from 320×240 to 1600×1200. That image is then scaled up to fill the tube. Lower is chunkier, and scanlines follow the source lines.
 - **Page zoom**: useful at low resolutions, so modern sites fit.
 - **Sharp pixels**: nearest-neighbour scaling instead of smooth.
-- **Overscan**: zooms the picture slightly so its edges fall off the glass, like a real CRT. 0% shows the whole page.
+- **Integer scale**: makes the screen the largest whole multiple of the resolution that fits the window, in real display pixels, so every source pixel and scanline is the same height. The status bar shows the current multiple, e.g. `640 × 480 · 2×`.
+- **Overscan**: renders the page with a hidden border around the visible area, so its edges fall off the glass like a real CRT. The visible resolution and scanline positions don't change; the page just gets a little larger behind the bezel. 0% shows the whole page.
 - Curvature, corner rounding, brightness, scanlines, phosphor mask, glow, color fringing, vignette, noise, flicker, sync jitter, and rolling bar.
 
 Double-click a slider to reset just that slider.

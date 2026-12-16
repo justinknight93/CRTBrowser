@@ -17,6 +17,7 @@
     { key: 'zoom', label: 'Page zoom', type: 'select', def: 1,
       options: ZOOMS.map((z) => [z, pct(z)]) },
     { key: 'sharp', label: 'Sharp pixels', type: 'check', def: false },
+    { key: 'integerScale', label: 'Integer scale', type: 'check', def: false },
 
     { section: 'Geometry' },
     { key: 'curvature', label: 'Curvature', type: 'range', min: 0, max: 0.4, step: 0.01, def: 0.18, fmt: pct },

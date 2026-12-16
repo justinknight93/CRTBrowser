@@ -14,18 +14,27 @@
   S.buildPanel($('settings-body'));
   $('settings-reset').onclick = () => S.reset();
 
-  let pageW = 1024, pageH = 768;
-  function applyOutput() {
-    [pageW, pageH] = S.resolution();
-    api.setPageSize(pageW, pageH);
+  // vis: the visible resolution (what's on the glass, always 4:3).
+  // page: the size the page actually renders at = vis + a hidden overscan border.
+  // framePage: the page size of the frame currently on screen (lags while resizing).
+  let vis = [1024, 768];
+  let page = [1024, 768];
+  let framePage = null;
+  let pageSizeTimer = null;
+
+  function applyOutput(key) {
+    vis = S.resolution();
+    page = window.CRT.pageSizeFor(vis, S.values.overscan);
+    // Dragging the overscan slider would otherwise re-layout the page on every step.
+    clearTimeout(pageSizeTimer);
+    pageSizeTimer = setTimeout(() => api.setPageSize(page[0], page[1]), key === 'overscan' ? 120 : 0);
     api.setZoom(S.values.zoom);
-    $('res').textContent = `${pageW} × ${pageH}`;
     crtBtn.classList.toggle('on', !!S.values.enabled);
+    if (typeof layout === 'function') layout();
   }
   S.onChange((key) => {
-    if (key === null || key === 'resolution' || key === 'zoom' || key === 'enabled') applyOutput();
+    if (key === null || ['resolution', 'overscan', 'zoom', 'enabled', 'integerScale'].includes(key)) applyOutput(key);
   });
-  applyOutput();
 
   function toggleSettings(force) {
     panel.hidden = force === undefined ? !panel.hidden : !force;
@@ -99,7 +108,7 @@
   let crt = window.CRT.create(canvas);
   let pending = null;
   let lastFrame = null;
-  api.onFrame((frame) => { pending = frame; });
+  api.onFrame((frame) => { pending = frame; framePage = [frame.pageWidth, frame.pageHeight]; });
 
   // Recover if the GPU drops the WebGL context (driver reset, sleep, etc.).
   canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
@@ -116,27 +125,47 @@
       crt.upload(pending.width, pending.height, new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
       pending = null;
     }
-    crt.draw((performance.now() - start) / 1000, S.values, [pageW, pageH]);
+    crt.draw((performance.now() - start) / 1000, S.values, vis, framePage || page);
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
 
-  // ---- Layout: the screen is always the largest 4:3 box that fits ----------------------
+  // ---- Layout -----------------------------------------------------------------------
+  // Normally the screen is the largest 4:3 box that fits. With integer scaling it's
+  // the largest whole multiple of the visible resolution that fits, measured in real
+  // display pixels (so on a Retina screen 640×480 can be 2×, 3×, 4×… device pixels).
   function layout() {
     const cs = getComputedStyle(stage);
     const availW = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const availH = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-    let w = availW, h = (availW * 3) / 4;
-    if (h > availH) { h = availH; w = (availH * 4) / 3; }
-    w = Math.max(1, Math.floor(w));
-    h = Math.max(1, Math.floor(h));
-    screen.style.width = w + 'px';
-    screen.style.height = h + 'px';
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    let devW, devH, label = '';
+
+    const n = Math.floor(Math.min((availW * dpr) / vis[0], (availH * dpr) / vis[1]));
+    if (S.values.integerScale && n >= 1) {
+      devW = n * vis[0];
+      devH = n * vis[1];
+      label = ` · ${n}×`;
+    } else {
+      let w = availW, h = (availW * 3) / 4;
+      if (h > availH) { h = availH; w = (availH * 4) / 3; }
+      devW = Math.max(1, Math.floor(w * dpr));
+      devH = Math.max(1, Math.floor(h * dpr));
+      if (S.values.integerScale) label = ' · window too small for 1×';
+    }
+    canvas.width = devW;
+    canvas.height = devH;
+    screen.style.width = devW / dpr + 'px';
+    screen.style.height = devH / dpr + 'px';
+    $('res').textContent = `${vis[0]} × ${vis[1]}${label}`;
   }
   new ResizeObserver(layout).observe(stage);
+  // Moving the window to a display with a different pixel density.
+  (function watchDpr() {
+    matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+      .addEventListener('change', () => { layout(); watchDpr(); }, { once: true });
+  })();
+  applyOutput(null);
 
   // ---- Navigation UI --------------------------------------------------------------
   $('back').onclick = () => api.back();
@@ -199,9 +228,9 @@
     const rect = canvas.getBoundingClientRect();
     let u = (e.clientX - rect.left) / rect.width;
     let v = (e.clientY - rect.top) / rect.height;
-    if (S.values.enabled && !crt.fallback) [u, v] = window.CRT.screenToPage(u, v, S.values);
-    if (u < 0 || u > 1 || v < 0 || v > 1) return null;
-    return { x: Math.round(u * pageW), y: Math.round(v * pageH) };
+    const curvature = S.values.enabled && !crt.fallback ? S.values.curvature : null;
+    const p = window.CRT.screenToPage(u, v, curvature, vis, framePage || page);
+    return p && { x: Math.round(p[0]), y: Math.round(p[1]) };
   }
 
   const buttonName = ['left', 'middle', 'right'];
@@ -257,7 +286,7 @@
     const p = toPage(e);
     if (!p) return;
     e.preventDefault();
-    const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? pageH : 1;
+    const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? vis[1] : 1;
     api.input({ type: 'mouseWheel', ...p, deltaX: -e.deltaX * scale, deltaY: -e.deltaY * scale,
                 canScroll: true, modifiers: mouseMods(e) });
   }, { passive: false });

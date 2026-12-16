@@ -17,12 +17,12 @@
     varying vec2 v_uv;
     uniform sampler2D u_tex;
     uniform vec2  u_res;        // canvas size in device pixels
-    uniform vec2  u_src;        // page resolution (e.g. 640x480)
+    uniform vec2  u_vis;        // visible resolution (e.g. 640x480)
+    uniform vec2  u_page;       // full page size: visible + hidden overscan border
     uniform float u_time;
     uniform float u_enabled;    // 0 = plain, 1 = CRT
 
     uniform float u_curvature;
-    uniform float u_overscan;   // fraction of the picture cropped away at the edges
     uniform float u_corner;
     uniform float u_brightness;
     uniform float u_scanlines;
@@ -45,11 +45,17 @@
       return uv * 0.5 + 0.5;
     }
 
+    // Position on the glass (0..1 over the visible area) -> texture coordinate.
+    // The page is rendered with a hidden border (overscan) that never reaches the glass.
+    vec2 toTex(vec2 glass) {
+      return (glass * u_vis + (u_page - u_vis) * 0.5) / u_page;
+    }
+
     float rand(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
 
     void main() {
       if (u_enabled < 0.5) {
-        gl_FragColor = vec4(tex(v_uv), 1.0);
+        gl_FragColor = vec4(tex(toTex(v_uv)), 1.0);
         return;
       }
 
@@ -70,12 +76,12 @@
       }
 
       // From here on, 'glass' is the position on the tube and 'uv' is where we
-      // sample the page. Overscan zooms the page so its edges fall off the glass.
+      // sample the page texture.
       vec2 glass = uv;
-      uv = (uv - 0.5) * (1.0 - u_overscan) + 0.5;
+      uv = toTex(glass);
 
-      // Horizontal sync jitter, per source line.
-      uv.x += (rand(vec2(u_time, floor(uv.y * u_src.y))) - 0.5) * 0.002 * u_jitter;
+      // Horizontal sync jitter, per visible line.
+      uv.x += (rand(vec2(u_time, floor(glass.y * u_vis.y))) - 0.5) * 0.002 * u_jitter;
 
       // Chromatic aberration: stronger near the edges.
       vec2 fromCenter = glass - 0.5;
@@ -87,7 +93,7 @@
 
       // Phosphor glow / bloom (sampled in source pixels).
       if (u_glow > 0.001) {
-        vec2 px = 1.5 / u_src;
+        vec2 px = 1.5 / u_page;
         vec3 glow = tex(uv + vec2( px.x, 0.0)) + tex(uv + vec2(-px.x, 0.0))
                   + tex(uv + vec2(0.0,  px.y)) + tex(uv + vec2(0.0, -px.y))
                   + tex(uv + px * 2.0) + tex(uv - px * 2.0);
@@ -95,9 +101,10 @@
         col = mix(col, max(col, glow), 0.7 * u_glow) + glow * glow * 0.3 * u_glow;
       }
 
-      // Scanlines: one per source line, capped so they never alias on small windows.
-      float lines = min(u_src.y, u_res.y * 0.5 / (1.0 - u_overscan));
-      float s = sin(uv.y * lines * 3.14159);
+      // Scanlines: one per visible line, fixed to the glass, capped so they never
+      // alias on small windows.
+      float lines = min(u_vis.y, u_res.y * 0.5);
+      float s = sin(glass.y * lines * 3.14159);
       col *= 1.0 - u_scanlines * 0.8 * (1.0 - s * s);
 
       // Aperture-grille RGB mask.
@@ -122,15 +129,22 @@
       gl_FragColor = vec4(col, 1.0);
     }`;
 
-  const UNIFORMS = ['curvature', 'overscan', 'corner', 'brightness', 'scanlines', 'mask', 'glow',
+  const UNIFORMS = ['curvature', 'corner', 'brightness', 'scanlines', 'mask', 'glow',
                     'aberration', 'vignette', 'noise', 'flicker', 'jitter', 'rollbar'];
 
-  // Screen position (0..1) -> page position (0..1): the same curvature and
-  // overscan the shader applies, so clicks land where the picture shows them.
-  function screenToPage(u, v, s) {
-    [u, v] = curve(u, v, s.curvature);
-    const k = 1 - s.overscan;
-    return [(u - 0.5) * k + 0.5, (v - 0.5) * k + 0.5];
+  // Page size for a visible resolution plus an overscan border (fraction of the
+  // visible size, split between both sides).
+  function pageSizeFor(vis, overscan) {
+    return [vis[0] + 2 * Math.round((vis[0] * overscan) / 2),
+            vis[1] + 2 * Math.round((vis[1] * overscan) / 2)];
+  }
+
+  // Screen position (0..1) -> page position in CSS px: the same curvature and
+  // cropping the shader applies, so clicks land where the picture shows them.
+  function screenToPage(u, v, curvature, vis, page) {
+    if (curvature !== null) [u, v] = curve(u, v, curvature);
+    if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+    return [u * vis[0] + (page[0] - vis[0]) / 2, v * vis[1] + (page[1] - vis[1]) / 2];
   }
 
   // Same math as the GLSL curve().
@@ -177,7 +191,7 @@
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
 
     const loc = (name) => gl.getUniformLocation(prog, name);
-    const u = { res: loc('u_res'), src: loc('u_src'), time: loc('u_time'), enabled: loc('u_enabled') };
+    const u = { res: loc('u_res'), vis: loc('u_vis'), page: loc('u_page'), time: loc('u_time'), enabled: loc('u_enabled') };
     for (const name of UNIFORMS) u[name] = loc('u_' + name);
     gl.uniform1i(loc('u_tex'), 0);
 
@@ -193,8 +207,8 @@
           texW = width; texH = height;
         }
       },
-      // s = settings values; src = [pageWidth, pageHeight]
-      draw(timeSec, s, src) {
+      // s = settings values; vis = visible [w, h]; page = rendered page [w, h]
+      draw(timeSec, s, vis, page) {
         const f = s.sharp ? gl.NEAREST : gl.LINEAR;
         if (f !== filter) {
           gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -204,7 +218,8 @@
         }
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.uniform2f(u.res, canvas.width, canvas.height);
-        gl.uniform2f(u.src, src[0], src[1]);
+        gl.uniform2f(u.vis, vis[0], vis[1]);
+        gl.uniform2f(u.page, page[0], page[1]);
         gl.uniform1f(u.time, timeSec);
         gl.uniform1f(u.enabled, s.enabled ? 1 : 0);
         for (const name of UNIFORMS) gl.uniform1f(u[name], s[name]);
@@ -234,11 +249,14 @@
         }
         bctx.putImageData(image, 0, 0);
       },
-      draw(_t, s) {
+      draw(_t, s, vis, page) {
         ctx.imageSmoothingEnabled = !s.sharp;
         ctx.fillStyle = '#000';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        if (image) ctx.drawImage(buffer, 0, 0, canvas.width, canvas.height);
+        if (!image) return;
+        const k = buffer.width / page[0]; // bitmap px per CSS px (2 on Retina)
+        const sx = ((page[0] - vis[0]) / 2) * k, sy = ((page[1] - vis[1]) / 2) * k;
+        ctx.drawImage(buffer, sx, sy, vis[0] * k, vis[1] * k, 0, 0, canvas.width, canvas.height);
       },
     };
   }
@@ -247,5 +265,5 @@
     try { return create(canvas); } catch (err) { console.error(err); return createFallback(canvas); }
   }
 
-  window.CRT = { create: createAny, curve, screenToPage };
+  window.CRT = { create: createAny, curve, screenToPage, pageSizeFor };
 })();

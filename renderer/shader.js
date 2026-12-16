@@ -38,6 +38,7 @@
     uniform float u_flicker;
     uniform float u_jitter;
     uniform float u_rollbar;
+    uniform vec3  u_bg;         // surround color: outside the glass + corners
 
     // Page bitmaps from Electron are BGRA, so swizzle on read.
     vec3 tex(vec2 uv) { return texture2D(u_tex, uv).bgr; }
@@ -65,9 +66,9 @@
 
       vec2 uv = curve(v_uv);
 
-      // Outside the bent glass: black.
+      // Outside the bent glass: the surround color (theme background / black).
       if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        gl_FragColor = vec4(u_bg, 1.0);
         return;
       }
 
@@ -136,7 +137,8 @@
       col *= 1.0 + 0.04 * u_flicker * sin(u_time * 120.0);
       col += (rand(v_uv * u_res + fract(u_time)) - 0.5) * 0.12 * u_noise;
 
-      col *= u_brightness * corner;
+      // Corner rounding fades into the surround color instead of black.
+      col = mix(u_bg, col * u_brightness, corner);
       gl_FragColor = vec4(col, 1.0);
     }`;
 
@@ -209,6 +211,7 @@
     u.maskMode = loc('u_maskMode');
     u.maskDim = loc('u_maskDim');
     u.maskScale = loc('u_maskScale');
+    u.bg = loc('u_bg');
 
     // Mask texture on unit 1: one texel per mask cell, nearest filtering.
     const maskTex = gl.createTexture();
@@ -243,8 +246,9 @@
           texW = width; texH = height;
         }
       },
-      // s = settings values; vis = visible [w, h]; page = rendered page [w, h]
-      draw(timeSec, s, vis, page) {
+      // s = settings values; vis = visible [w, h]; page = rendered page [w, h];
+      // bg = [r,g,b] 0..1 for the area outside the glass (theme background / black)
+      draw(timeSec, s, vis, page, bg) {
         const f = s.sharp ? gl.NEAREST : gl.LINEAR;
         if (f !== filter) {
           gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -263,6 +267,7 @@
         gl.uniform1f(u.maskMode, mode);
         gl.uniform2f(u.maskDim, maskDim ? maskDim[0] : 1, maskDim ? maskDim[1] : 1);
         gl.uniform1f(u.maskScale, s.maskSize || 1);
+        if (bg) gl.uniform3f(u.bg, bg[0], bg[1], bg[2]);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       },
     };

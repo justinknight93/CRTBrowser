@@ -187,6 +187,19 @@
     applyMask(true);
   });
 
+  // Color of the area outside the glass: the theme background, or pure black
+  // when the CRT is full screen and the black-fullscreen setting is on. (The
+  // loop runs after this IIFE finishes, so `fullscreen` is initialized here.)
+  const hexToRgb = (hex) => {
+    const m = /^#?([\da-f]{6})$/i.exec(hex || '');
+    if (!m) return [0, 0, 0];
+    const n = parseInt(m[1], 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  };
+  const surroundColor = () => (fullscreen && S.values.fullscreenBlack)
+    ? [0, 0, 0]
+    : hexToRgb(Themes.get(S.values.theme).vars.bg);
+
   const start = performance.now();
   function loop() {
     if (pending) {
@@ -195,7 +208,7 @@
       crt.upload(pending.width, pending.height, new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
       pending = null;
     }
-    crt.draw((performance.now() - start) / 1000, S.values, vis, framePage || page);
+    crt.draw((performance.now() - start) / 1000, S.values, vis, framePage || page, surroundColor());
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
